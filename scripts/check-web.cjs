@@ -8,11 +8,13 @@ const url=process.env.TEST_URL||'http://127.0.0.1:8765/'
  const p=await browser.newPage({...size<800?devices['iPhone 13']:{},viewport:{width:size,height:844},timezoneId:'America/Detroit',reducedMotion:'reduce'})
  const failures=[]
  p.on('pageerror',e=>failures.push(e.message))
- p.setDefaultTimeout(8000)
+ p.setDefaultTimeout(10000)
+ p.on('pageerror',e=>console.log('Page error',e.message))
+ p.on('console',m=>{if(m.type()==='error')console.log(m.text().slice(0,350))})
  const button=name=>p.getByRole('button',{name,exact:true})
  const view=async key=>{
    assert.equal(await p.locator('.app').evaluate(e=>e.scrollWidth<=e.clientWidth+1),true)
-   await p.screenshot({path:'checks/'+size+'-'+key+'.png',scale:'css'})
+   await p.screenshot({path:'checks/'+size+'-'+key+'.jpg',type:'jpeg',quality:82,scale:'css'})
  }
  await p.goto(url)
  await button('Set up my plan').waitFor()

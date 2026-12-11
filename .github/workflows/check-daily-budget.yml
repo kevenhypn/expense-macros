@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -26,6 +26,14 @@ jobs:
           python3 -m http.server 8765 --directory dist --bind 127.0.0.1 &
           mkdir -p checks
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-web.cjs
+      - name: Preview synthetic check screens
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import base64, glob
+          for fn in sorted(glob.glob('checks/*-demo.jpg')+glob.glob('checks/375-log.jpg')):
+            print('RENDER',fn,base64.b64encode(open(fn,'rb').read()).decode())
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
