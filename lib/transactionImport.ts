@@ -1,5 +1,5 @@
 import type { Transaction, TransactionCategory } from "../types";
-import { amountValue, expenseCategories, isDate, isoDate } from "./budget";
+import { amountValue, expenseCategories, isDate, isoDate } from "./budget.ts";
 
 export function parseTransactionImport(input: string, today = isoDate()): Transaction[] {
   const categories: readonly TransactionCategory[] = [...expenseCategories, "Income"];

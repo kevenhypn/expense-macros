@@ -1,10 +1,10 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { GlassTabBarProps } from "./GlassTabBar";
-import { useTheme } from "./ui";
+
 import "./glassTabBar.css";
 
 export function GlassTabBar<Name extends string>({ tabs, active, bottom, height, onSelect }: GlassTabBarProps<Name>) {
-  const { c, scheme } = useTheme();
+  const scheme = "dark"; const c = {accent:"#66edab"};
   const [dragPosition, setDragPosition] = useState<number | null>(null);
   const gesture = useRef<{ id: number; startX: number; moved: boolean } | null>(null);
   const suppressClick = useRef(false);

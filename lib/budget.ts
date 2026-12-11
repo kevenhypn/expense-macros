@@ -10,7 +10,9 @@ export const money = (value: number, digits = 2) =>
   }).format(value === 0 ? 0 : value);
 
 export function amountValue(value: string) {
-  const cleaned = value.trim().replace(/^\$/, "").replace(/,/g, "");
+  const input = value.trim().replace(/^\$/, "");
+  if (input.includes(",") && !/^\d{1,3}(,\d{3})+(\.\d{0,2})?$/.test(input)) return null;
+  const cleaned=input.replace(/,/g, "");
   if (!/^(?:\d{1,7}(?:\.\d{0,2})?|\.\d{1,2})$/.test(cleaned)) return null;
   return cents(Number(cleaned)) / 100;
 }
@@ -73,11 +75,15 @@ export function budgetFor(config: BudgetConfig, transactions: Transaction[], dat
   let earned = 0;
   let spent = 0;
   let daySpent = 0;
-  let priorNet = 0;
+  let priorNet = 0, todayIncome = 0, incomeToDate = 0;
   for (const tx of entries) {
     if (tx.pending) continue;
     const signed = cents(tx.amount);
-    if (tx.category === "Income") earned += signed;
+    if (tx.category === "Income") {
+      earned += signed;
+      if (tx.date <= date) incomeToDate += signed;
+      if (tx.date === date) todayIncome += signed;
+    }
     else {
       spent -= signed;
       byCategory[tx.category] = (byCategory[tx.category] ?? 0) - signed;
@@ -87,8 +93,8 @@ export function budgetFor(config: BudgetConfig, transactions: Transaction[], dat
   }
   const limit = cents(plan.flex);
   const daily = config.rolloverUnspent
-    ? Math.round((limit + priorNet) / (days - day + 1))
-    : Math.round(limit / days);
+    ? Math.round((limit + priorNet + todayIncome) / (days - day + 1))
+    : Math.round((limit + incomeToDate) / days);
   return {
     plan, entries,
     categories: expenseCategories.map(category => ({ category, amount: (byCategory[category] ?? 0) / 100 })),

@@ -1,0 +1,52 @@
+const {webkit,devices}=require('playwright')
+const assert=require('node:assert/strict')
+const url=process.env.TEST_URL||'http://127.0.0.1:8765/'
+;(async()=>{
+ const browser=await webkit.launch()
+ try{
+ for(const size of [375,430,1280]){
+ const p=await browser.newPage({...size<800?devices['iPhone 13']:{},viewport:{width:size,height:844},timezoneId:'America/Detroit',reducedMotion:'reduce'})
+ const failures=[]
+ p.on('pageerror',e=>failures.push(e.message))
+ p.setDefaultTimeout(8000)
+ const button=name=>p.getByRole('button',{name,exact:true})
+ const view=async key=>{
+   assert.equal(await p.locator('.app').evaluate(e=>e.scrollWidth<=e.clientWidth+1),true)
+   await p.screenshot({path:'checks/'+size+'-'+key+'.png',scale:'css'})
+ }
+ await p.goto(url)
+ await button('Set up my plan').waitFor()
+ await view('demo')
+ await button('Set up my plan').click()
+ await p.getByPlaceholder('0.00').first().fill('3000')
+ await button('Add a bill').click()
+ await p.getByLabel('Bill 1 name').fill('Rent')
+ await p.getByLabel('Bill 1 amount').fill('950')
+ await p.reload()
+ await button('Resume draft').click()
+ assert.equal(await p.getByLabel('Bill 1 amount').inputValue(),'950')
+ await button('Save monthly plan').click()
+ await p.getByText('No entries yet').waitFor()
+ await button('Log a transaction').click()
+ await p.getByLabel('Amount',{exact:true}).fill('5.50')
+ await p.getByLabel('Description').fill('Tea')
+ await view('log')
+ await button('Add purchase').click()
+ await p.getByText('Tea',{exact:false}).first().waitFor()
+ await p.reload()
+ await p.getByText('Tea',{exact:false}).first().waitFor()
+ await view('saved')
+ if(size<800)await p.getByRole('tab',{name:'Activity'}).click()
+ else await button('Activity').click()
+ await button('Import').click()
+ await p.getByLabel('Transactions',{exact:true}).fill('2024-01-01|-3.50|Food|Toast|Card|posted')
+ await button('Review import').click()
+ await button('Confirm import').click()
+ await p.getByText('Toast',{exact:false}).first().waitFor()
+ await view('history')
+ assert.deepEqual(failures,[])
+ console.log('Passed WebKit',size)
+ await p.close()
+ }
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1})
