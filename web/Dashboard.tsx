@@ -27,26 +27,26 @@ function Dial({left,total}:{left:number,total:number}){
       {Array.from({length:count},(_,i)=><line key={i} x1="80" x2="80" y1="7" y2="22" strokeWidth="3.8" strokeLinecap="round"
         transform={'rotate('+(i*360/count)+' 80 80)'} stroke={i<steps||left<0?'currentColor':'#ffffff20'} opacity={i<steps ? .64+.36*(i/count):1}/>)}
     </svg>
-    <div><strong>{left<0?'Over':total>0?Math.round(100*ratio)+'%':'—'}</strong><small>{left<0?'limit':'left'}</small></div>
+    <div><strong>{left<0?'Over':total>0?Math.round(100*ratio)+'%':'—'}</strong><small>{left<0?'limit':total>0?'left':'no target'}</small></div>
   </div>
 }
 export function Balance({stats:s,date,today,go,info,setup}:{stats:Stats,date:string,today:string,go:()=>void,info:()=>void,setup:()=>void}){
   const used=s.monthBudget>0?Math.min(100,Math.max(0,100*s.monthSpent/s.monthBudget)):s.monthSpent>0?100:0
-  const unplanned=!s.plan.income&&!s.earned
+  const unplanned=!s.plan.income
   const dayTone=unplanned?'neutral':tone(s.available,s.daily)
   return <section className={'card balance '+dayTone}>
     <div className="row">
       <div className="numbers">
-        <button className="heroLabel" onClick={info}>{unplanned?'Daily allowance':s.available<0?'Over budget':date===today?'Available today':'Available on '+short(date)} <Info size={16}/></button>
-        {unplanned?<button className="primary setup" onClick={setup}>Set income</button>:<div className={'amount '+(Math.abs(s.available)>=1000?'large':'')}>{money(Math.abs(s.available))}</div>}
-        <div className="caption">{money(Math.abs(s.daySpent))} {s.daySpent<0?'net refund':'spent'}{!unplanned&&<> of <b>{money(s.daily)}</b></>}</div>
+        <button className="heroLabel" onClick={info}>{unplanned?(date===today?'Net spent today':'Net spent on '+short(date)):s.available<0?'Over budget':date===today?'Available today':'Available on '+short(date)} <Info size={16}/></button>
+        {unplanned?<div className={'amount '+(Math.abs(s.daySpent)>=1000?'large':'')}>{money(s.daySpent)}</div>:<div className={'amount '+(Math.abs(s.available)>=1000?'large':'')}>{money(Math.abs(s.available))}</div>}
+        {unplanned?<button className="heroLink" onClick={setup}>Set daily allowance</button>:<div className="caption">{money(Math.abs(s.daySpent))} {s.daySpent<0?'net refund':'spent'}{!unplanned&&<> of <b>{money(s.daily)}</b></>}</div>}
       </div>
       <Dial left={unplanned?0:s.available} total={unplanned?0:s.daily}/>
     </div>
     <button onClick={go} className={'monthly '+(unplanned?'neutral':tone(s.monthLeft,s.monthBudget))}>
       <div className="row"><strong>{dateLabel(date,{month:'long'})} budget</strong><span className="inline">{!unplanned&&<b>{money(Math.abs(s.monthLeft))} {s.monthLeft<0?'over':'left'}</b>}<ChevronRight size={16}/></span></div>
       <div className="meter"><div style={{width:(unplanned?0:used)+'%'}}/></div>
-      <div className="row caption"><span>{money(s.monthSpent)} spent</span><span>{unplanned?'Income needed':money(s.monthBudget)+' budget'}</span></div>
+      <div className="row caption"><span>{money(s.monthSpent)} spent</span><span>{unplanned?money(s.plan.bills)+' in bills':money(s.monthBudget)+' budget'}</span></div>
     </button>
   </section>
 }
@@ -72,7 +72,7 @@ export function Chart({data,date,today,select}:{data:Ledger,date:string,today:st
         <span style={{height:Math.max(2,x/high*100)+'%'}}/><small>{full?i%5===0&&i<count-1?i+1:'':dateLabel(d,{weekday:'short'})}</small>
       </button>)}
     </div>
-    <div className="legend"><i/> Daily target {money(active.budget)}</div>
+    <div className="legend"><i/> {active.budget>0?'Daily target '+money(active.budget):'No daily target'}</div>
   </section>
 }
 export function Breakdown({stats:s,filter}:{stats:Stats,filter:(key:string)=>void}){
@@ -86,7 +86,7 @@ export function Summary({stats:s}:{stats:Stats}){
   return <section className="card"><h2>Monthly totals</h2>
     <Line text="Purchases & extra outflows" value={s.purchases}/><Line text="Refunds" value={s.refunds} positive/>
     <Line text="Net spending" value={s.monthSpent}/><Line text="Extra income" value={s.earned} positive/>
-    <Line text="Flexible budget" value={s.monthBudget}/><Line text={s.monthLeft<0?'Over budget':'Remaining'} value={Math.abs(s.monthLeft)} color={tone(s.monthLeft,s.monthBudget)}/>
+    {s.plan.income?<><Line text="Flexible budget" value={s.monthBudget}/><Line text={s.monthLeft<0?'Over budget':'Remaining'} value={Math.abs(s.monthLeft)} color={tone(s.monthLeft,s.monthBudget)}/></>:<p>Set take-home pay to see your remaining budget.</p>}
     {!!s.pending&&<p>{money(s.pending)} pending outflows excluded</p>}
   </section>
 }

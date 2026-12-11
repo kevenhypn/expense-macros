@@ -52,3 +52,20 @@ test('legacy keys, pre-write snapshot, stale writes, rollback on quota errors',(
   assert.throws(()=>write({...data,config:{...data.config!,monthlyIncome:1234}},next.raw))
   assert.deepEqual(read(),next)
 })
+test('backup round trip leaves historical plans and imported ids intact',()=>{
+  const existing={...data,transactions:parse(row)}
+  const next=changePlan(existing,{...data.config!,monthlyIncome:5000},day)
+  const restored=validate(JSON.parse(JSON.stringify(next)))
+  assert.deepEqual(restored,next)
+  assert.equal(reconcile(existing.transactions,restored.transactions).skipped,1)
+  assert.throws(()=>validate({...next,history:{"2026-13":next.config!}}))
+})
+test('two months, same merchant, different cards and pending amounts',()=>{
+  const more=[row,row.replace('Checking','Savings'),row.replace(day,'2026-05-12'),row.replace('-2.99','-3.00').replace('posted','pending')].join('\n')
+  const list=parse(more)
+  const merge=reconcile(parse(row),list)
+  assert.equal(merge.additions.length,3)
+  assert.equal(metrics({...data,transactions:merge.next},day).monthSpent,5.98)
+  assert.equal(metrics({...data,transactions:merge.next},day).pending,3)
+  assert.equal(metrics({...data,transactions:merge.next},'2026-05-15').monthSpent,2.99)
+})

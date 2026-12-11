@@ -97,8 +97,8 @@ export default function App(){
     <Line text="Take-home pay" value={plan.income}/>
     <Line text={'Bills ('+numBills+')'} value={-plan.bills}/>
     <Line text={'Savings'+(p.savingsGoal.mode==='percent'?' · '+p.savingsGoal.percent+'%':'')} value={-plan.savings}/>
-    <Line text="Flexible budget" value={plan.flex} color={plan.flex<0?'red':'green'}/>
-    <p>{p.rolloverUnspent?'Adaptive allowance spreads the remaining balance across the days left.':'Fixed allowance divides your flexible budget by the days in the month.'}</p></section>
+    {!!plan.income&&<Line text="Flexible budget" value={plan.flex} color={plan.flex<0?'red':'green'}/>}
+    <p>{!plan.income?'Income is unset. Bills and purchases are tracked separately.':p.rolloverUnspent?'Adaptive allowance spreads the remaining balance across the days left.':'Fixed allowance divides your flexible budget by the days in the month.'}</p></section>
   const logButton=<button className="primary log" aria-label="Log a transaction" onClick={add}><Plus size={22} strokeWidth={2.5}/><span>Log purchase</span></button>
   return <div className="app" ref={scroller}>
     <header><div className="row headerInner">
@@ -108,7 +108,7 @@ export default function App(){
     </div></header>
     <main>
       {preview&&<div className="row preview"><span>Sample budget · unsaved</span><button onClick={setup}>{draft?'Resume draft':'Set up my plan'}</button></div>}
-      {!preview&&(draft||!p.monthlyIncome)&&<div className="row preview"><span>{draft?'Unfinished monthly plan':'Take-home pay not set'}</span><button onClick={setup}>{draft?'Resume':'Set income'}</button></div>}
+      {!preview&&draft&&<div className="row preview"><span>{draft?'Unfinished monthly plan':'Take-home pay not set'}</span><button onClick={setup}>{draft?'Resume':'Set income'}</button></div>}
       <div className="row heading">
         <h1>{tab==='Today'?label(date,today):tab}</h1>
         {tab==='Plan'?<button className="link" onClick={history}><History size={18}/>History</button>:<div className="dateNav">
@@ -128,7 +128,7 @@ export default function App(){
             <Rows items={isToday?rows.slice(0,5):daily} {...listProps} add={add}/>
           </section>
           <section className="card mini"><div className="row"><h2>Monthly plan</h2><button className="link" onClick={()=>jump('Plan')}>View plan</button></div>
-            <div className="miniGrid">{[['Income',plan.income],['Bills',plan.bills],['Savings',plan.savings]].map(([key,v])=><div key={key}><small>{key}</small><b>{money(+v)}</b></div>)}</div>
+            <div className="miniGrid">{[['Income',plan.income],['Bills',plan.bills],['Savings',plan.savings]].map(([key,v])=><div key={key}><small>{key}</small><b>{!v&&key!=='Bills'?'Unset':money(+v)}</b></div>)}</div>
           </section>
         </div>
       </div>}
@@ -163,7 +163,8 @@ export default function App(){
         if(save(changePlan(real,next,today),'Plan saved',false,true)){updateDraft('');jump(real.config?'Plan':'Today')}
       }}/>}
       {modal==='day'&&<><h3>{short(date)} · {money(stats.daySpent)} net</h3><Rows items={daily} {...listProps} add={add}/><button className="primary" onClick={add}>Log for {short(date)}</button></>}
-      {modal==='details'&&<><Line text="Flexible budget" value={stats.plan.flex}/><Line text="Extra income" value={stats.earned}/><Line text="Net monthly spend" value={stats.monthSpent}/><Line text="Monthly balance" value={stats.monthLeft}/><p>{planAt({...data,config:p},date).rolloverUnspent?'The adaptive target spreads the balance before today’s purchases across the remaining days, including today.':'The fixed target divides your flexible budget and extra income to date across the month.'} The amount available is capped at the balance as of that day. Pending entries are excluded.</p><Line text="Day target" value={stats.daily}/><Line text="Net daily spend" value={stats.daySpent}/><Line text="Available" value={stats.available}/><button className="secondary" onClick={()=>show('day')}>Review day</button></>}
+      {modal==='details'&&!stats.plan.income&&<><p>Enter your monthly take-home pay to calculate your allowance after bills and savings. You can keep logging purchases without a target.</p><button className="primary" onClick={setup}>Open monthly plan</button></>}
+      {modal==='details'&&!!stats.plan.income&&<><Line text="Flexible budget" value={stats.plan.flex}/><Line text="Extra income" value={stats.earned}/><Line text="Net monthly spend" value={stats.monthSpent}/><Line text="Monthly balance" value={stats.monthLeft}/><p>{planAt({...data,config:p},date).rolloverUnspent?'The adaptive target spreads the balance before today’s purchases across the remaining days, including today.':'The fixed target divides your flexible budget and extra income to date across the month.'} The amount available is capped at the balance as of that day. Pending entries are excluded.</p><Line text="Day target" value={stats.daily}/><Line text="Net daily spend" value={stats.daySpent}/><Line text="Available" value={stats.available}/><button className="secondary" onClick={()=>show('day')}>Review day</button></>}
       {modal==='history'&&<><div className="row"><button className="icon" aria-label="Previous year" disabled={year<=1900} onClick={()=>setYear(year-1)}><ChevronLeft/></button><b>{year}</b><button className="icon" aria-label="Next year" disabled={year>=Number(today.slice(0,4))} onClick={()=>setYear(year+1)}><ChevronRight/></button></div>
         {Array.from({length:12},(_,i)=>year+'-'+String(12-i).padStart(2,'0')+'-01').filter(d=>d<=today).map(d=>{
           const s=metrics({...data,config:p},d)

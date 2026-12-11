@@ -8,7 +8,13 @@ html, body, #root{margin:0;background:#101213;height:100%;color-scheme:dark}
 .app button:disabled{opacity:.42;cursor:default}
 .app :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .app button svg,.app .symbol svg,.app .inline svg,.app .dateControl svg,.app .notice svg,.app .empty svg{flex-shrink:0;color:inherit;stroke:currentColor}
-.app svg *[stroke="currentColor"]{stroke:inherit}
+.app .dial svg line[stroke="currentColor"]{stroke:var(--color)}
+.app .row.caption{display:flex;flex-wrap:wrap;gap:4px}
+.app .neutral .amount{color:var(--fg)}
+.app .heroLink{color:var(--accent);font-size:.9rem;min-height:36px}
+.app .price input:not([type=checkbox]){width:72%;text-align:center}
+.app .price{position:relative}
+.app .price span{font-size:1.9rem}
 .app .row,.app .inline,.app .dateNav,.app .dateControl,.app .notice{display:flex;align-items:center;gap:10px}
 .app .row{justify-content:space-between}
 .app .stack,.app form{display:flex;flex-direction:column;gap:var(--gap);min-width:0}
@@ -188,3 +194,14 @@ html, body, #root{margin:0;background:#101213;height:100%;color-scheme:dark}
 @media(max-width:380px){.app{--space:15px}.app .headerInner,.app main{width:calc(100% - 24px)}.app .balance{padding:15px}.app h1{font-size:1.5rem}.app .dateControl svg{display:none}.app .monthly .row{gap:4px;flex-wrap:wrap}.app .segments button{padding:0 9px}.app .miniGrid b{font-size:.84rem}.app .miniGrid div+div{padding-left:7px}.app .entry{gap:9px}.app .preview{flex-wrap:wrap;gap:3px}.app .wide button{font-size:.85rem}.app .glass-tab-label{font-size:11px}}
 @media(prefers-reduced-motion:reduce){.app *{animation:none!important;transition:none!important}}
 @media(prefers-reduced-transparency:reduce){.app .glass-tab-material{background:#272b2d;backdrop-filter:none;-webkit-backdrop-filter:none}}
+
+.app .price input:not([type=checkbox]){width:6.5ch;max-width:85%;text-align:left}
+.app .price input:not([type=checkbox]):focus{width:calc(100% - 42px)}
+.app .numbers .heroLink{justify-content:flex-start}
+.app .dial svg line[stroke="currentColor"]{stroke:var(--color)}
+.app .row.caption{font-variant-numeric:tabular-nums}
+.app .glass-tab-button{touch-action:none}
+.app .price:focus-within{border-radius:14px;box-shadow:inset 0 0 0 1px #ffffff18}
+.app .monthly .inline{flex-wrap:wrap}
+.app .monthly .row{flex-wrap:wrap}
+@media(min-width:881px){.app .grid:not(.activity)>.stack{height:100%}.app .recent,.app .chart{flex:1}}

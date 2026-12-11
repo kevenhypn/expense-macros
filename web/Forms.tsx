@@ -35,7 +35,7 @@ export function Entry({data,entry,date,today,save,remove}:{data:Ledger,entry?:Tr
     <div className="segments wide">{(['Purchase','Refund','Income'] as const).map(k=><button type="button" key={k} aria-pressed={type===k} onClick={()=>{setType(k);setConfirmed(false)}}>{k}</button>)}</div>
     <div className="price"><span>$</span><input aria-label="Amount" placeholder="0.00" autoFocus inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)}/></div>
     {amount&&!value&&<small role="alert">Enter a positive dollar amount with up to two decimal places.</small>}
-    {after&&before&&!pending&&<div className="impact" aria-live="polite">
+    {after&&before&&!pending&&!!before.plan.income&&<div className="impact" aria-live="polite">
       {[['Day left',before.available,after.available],['Month left',before.monthLeft,after.monthLeft]].map(([key,prev,v])=><div key={key}><small>{key}</small><span>{money(+prev)} → <b className={+v<0?'red':'positive'}>{money(+v)}</b></span></div>)}
     </div>}
     <input aria-label="Description" value={note} placeholder={type==='Income'?'Income source (optional)':'Merchant or note (optional)'} maxLength={100} onChange={e=>setNote(e.target.value)}/>
@@ -52,13 +52,13 @@ export function Entry({data,entry,date,today,save,remove}:{data:Ledger,entry?:Tr
   </form>
 }
 
-const initial=(p:BudgetConfig|null)=>({income:p?String(p.monthlyIncome):'',savings:p?String(p.savingsGoal.mode==='fixed'?p.savingsGoal.amount:p.savingsGoal.percent):'',mode:p?.savingsGoal.mode||'fixed',rollover:p?.rolloverUnspent??true,bills:(p?.bills||[]).map(b=>({...b,amount:String(b.amount)}))})
+const initial=(p:BudgetConfig|null)=>({income:p?.monthlyIncome?String(p.monthlyIncome):'',savings:p?String(p.savingsGoal.mode==='fixed'?p.savingsGoal.amount:p.savingsGoal.percent):'',mode:p?.savingsGoal.mode||'fixed',rollover:p?.rolloverUnspent??true,bills:(p?.bills||[]).map(b=>({...b,amount:String(b.amount)}))})
 export const draftKey='expense_macros_draft_v3'
 export function PlanEditor({plan,today,save,draft,update}:{plan:BudgetConfig|null,today:string,save:(p:BudgetConfig)=>void,draft:string,update:(d:string)=>void}){
   const [f,set]=useState<ReturnType<typeof initial>>(()=>{try{const d=draft&&JSON.parse(draft);if(d&&d.base===JSON.stringify(plan))return d.form}catch{}return initial(plan)})
   const [error,fail]=useState('')
   function change(diff:Partial<typeof f>){const form={...f,...diff};set(form);fail('');update(JSON.stringify({base:JSON.stringify(plan),form}))}
-  const income=amountValue(f.income), savings=amountValue(f.savings||'0')
+  const income=amountValue(f.income||"0"), savings=amountValue(f.savings||'0')
   const bills=f.bills.map(b=>({...b,name:b.name.trim(),amount:amountValue(b.amount)??0}))
   const planNext:BudgetConfig={...plan,startDate:plan?.startDate||today,monthlyIncome:income??0,bills,rolloverUnspent:f.rollover,savingsGoal:f.mode==='fixed'?{mode:f.mode,amount:savings??0}:{mode:f.mode,percent:savings??0}}
   const totals=planTotals(planNext)
@@ -85,7 +85,7 @@ export function PlanEditor({plan,today,save,draft,update}:{plan:BudgetConfig|nul
   return <form onSubmit={e=>{e.preventDefault();submit()}}>
     <small>{plan?'Changes apply from this month forward. ':'Start with your take-home pay. '}Unfinished edits stay on this device.</small>
     {draft&&<button type="button" className="link" onClick={()=>{set(initial(plan));update('');fail('')}}>Discard draft</button>}
-    <label>Monthly take-home ($)<input inputMode="decimal" placeholder="0.00" value={f.income} onChange={e=>change({income:e.target.value})}/></label>
+    <label>Monthly take-home ($, optional)<input inputMode="decimal" placeholder="0.00" value={f.income} onChange={e=>change({income:e.target.value})}/></label>
     <label>Savings goal<div className="row"><input aria-label="Savings" inputMode="decimal" placeholder="0.00" value={f.savings} onChange={e=>change({savings:e.target.value})}/>
       <div className="segments">{(['fixed','percent'] as const).map(k=><button key={k} type="button" aria-pressed={f.mode===k} onClick={()=>change({mode:k,savings:''})}>{k==='fixed'?'$':'%'}</button>)}</div></div></label>
     <div className="row"><b>Recurring bills ({bills.length})</b><b>{money(totals.bills)}</b></div>
@@ -97,9 +97,10 @@ export function PlanEditor({plan,today,save,draft,update}:{plan:BudgetConfig|nul
     <details><summary>Paste a list of bills</summary><textarea aria-label="Bill list" placeholder="Rent|1200.00" value={bulk} onChange={e=>setBulk(e.target.value)}/><button type="button" className="secondary" disabled={!bulk.trim()} onClick={addBills}>Review bills</button></details>
     <label className="row">Adaptive allowance<input type="checkbox" checked={f.rollover} onChange={e=>change({rollover:e.target.checked})}/></label>
     <small>{f.rollover?'Spread money left after each day across the days still to come.':'Use the same target each day unless income changes.'}</small>
-    <Line text="Flexible per month" value={totals.flex} color={totals.flex<0?'red':'green'}/>
-    {totals.flex<0&&<small className="amber">Planned bills and savings exceed your income.</small>}
+    {!!income&&<Line text="Flexible per month" value={totals.flex} color={totals.flex<0?'red':'green'}/>}
+    {!!income&&totals.flex<0&&<small className="amber">Planned bills and savings exceed your income.</small>}
     {error&&<div role="alert" className="amber">{error}</div>}
+    {!income&&<small>You can track bills and purchases now. Your allowance will appear when you set income.</small>}
     <button className="primary">Save monthly plan</button>
   </form>
 }

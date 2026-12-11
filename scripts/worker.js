@@ -6,7 +6,7 @@ const appShell = new URL("index.html", scope).href;
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(cacheName).then(cache =>
     cache.addAll(BUILD_FILES.map(file => new Request(new URL(file, scope), { cache: "reload" }))),
-  ));
+  ).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", event => {
