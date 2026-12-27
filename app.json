@@ -2,31 +2,37 @@
   "expo": {
     "name": "Expense Macros",
     "slug": "expense-macros",
-    "version": "1.0.0",
+    "version": "2.1.0",
     "orientation": "portrait",
     "scheme": "expense-macros",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "splash": {
       "image": "./assets/splash.png",
       "resizeMode": "contain",
-      "backgroundColor": "#121212"
+      "backgroundColor": "#2c52ea"
     },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.kevenhypn.expensemacros",
-      "buildNumber": "1"
+      "buildNumber": "3",
+      "icon": {
+        "light": "./assets/icon.png",
+        "dark": "./assets/icon-dark.png",
+        "tinted": "./assets/icon-tinted.png"
+      }
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#121212",
+        "backgroundColor": "#2c52ea",
         "foregroundImage": "./assets/adaptive-icon.png"
       },
       "package": "com.kevenhypn.expensemacros",
-      "versionCode": 1
+      "versionCode": 3
     },
     "web": {
       "bundler": "metro",
-      "output": "static"
+      "output": "static",
+      "favicon": "./public/icons/app-192.png"
     },
     "plugins": [
       "expo-router",

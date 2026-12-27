@@ -1,121 +1,50 @@
-const fs = require('fs');
-const path = require('path');
-const { PNG } = require('pngjs');
+const fs = require("node:fs");
+const path = require("node:path");
+const { PNG } = require("pngjs");
 
-const ROOT = process.cwd();
-const OUT_DIR = path.join(ROOT, 'assets');
-
-const COLORS = {
-  bg: { r: 0x12, g: 0x12, b: 0x12, a: 0xff },
-  accent: { r: 0x22, g: 0xc5, b: 0x5e, a: 0xff },
-  accentAlt: { r: 0x3b, g: 0x82, b: 0xf6, a: 0xff },
-};
-
-function ensureDir(p) {
-  fs.mkdirSync(p, { recursive: true });
-}
-
-function createPng(width, height, background) {
-  const png = new PNG({ width, height });
-  if (background) {
-    for (let y = 0; y < height; y += 1) {
-      for (let x = 0; x < width; x += 1) {
-        setPixel(png, x, y, background);
+function render(file, size, mode, scale = 1) {
+  const alpha = mode === "adaptive";
+  const img = new PNG({ width: size, height: size });
+  const unit = (size * scale) / 100;
+  const blend = (a, b, t) => a.map((v, i) => v * (1 - t) + b[i] * t);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size,
+        v = (y + 0.5) / size;
+      const t = 0.42 * u + 0.58 * v;
+      const dark = mode === "dark",
+        tint = mode === "tinted";
+      let rgb = dark
+        ? blend([30, 39, 69], [8, 12, 26], t)
+        : tint
+          ? [0, 0, 0]
+          : blend([98, 132, 255], [18, 52, 210], t);
+      if (alpha) rgb = [255, 255, 255];
+      let opacity = alpha ? 0 : 255;
+      for (let k = 0; k < 3; k++) {
+        const cy = ((v - 0.5) * size) / unit;
+        const cx = ((u - 0.5) * size) / unit + 0.225 * cy - 18.75 * (k - 1);
+        const bottom = 22;
+        const top = [5, -9, -22][k];
+        const dist = Math.hypot(cx, cy - Math.min(bottom, Math.max(top, cy)));
+        const a = Math.min(1, Math.max(0, (6.2 - dist) * unit + 0.5));
+        if (!a) continue;
+        const strength = 0.66 + 0.17 * k;
+        const ink = dark
+          ? blend([41, 79, 237], [171, 213, 255], Math.min(1, 1.3 - v) * strength)
+          : [255, 255, 255];
+        if (alpha) opacity = Math.round(255 * a * strength);
+        else rgb = blend(rgb, ink, a * (dark ? 1 : strength));
       }
+      img.data.set([...rgb.map(Math.round), opacity], 4 * (y * size + x));
     }
-  }
-  return png;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, PNG.sync.write(img, { colorType: alpha ? 6 : 2, inputColorType: 6 }));
 }
 
-function setPixel(png, x, y, color) {
-  const idx = (png.width * y + x) << 2;
-  png.data[idx] = color.r;
-  png.data[idx + 1] = color.g;
-  png.data[idx + 2] = color.b;
-  png.data[idx + 3] = color.a;
-}
-
-function drawCircle(png, cx, cy, r, color) {
-  const r2 = r * r;
-  const minX = Math.max(0, Math.floor(cx - r));
-  const maxX = Math.min(png.width - 1, Math.ceil(cx + r));
-  const minY = Math.max(0, Math.floor(cy - r));
-  const maxY = Math.min(png.height - 1, Math.ceil(cy + r));
-
-  for (let y = minY; y <= maxY; y += 1) {
-    const dy = y - cy;
-    for (let x = minX; x <= maxX; x += 1) {
-      const dx = x - cx;
-      if (dx * dx + dy * dy <= r2) {
-        setPixel(png, x, y, color);
-      }
-    }
-  }
-}
-
-function drawRoundedSquare(png, cx, cy, size, color) {
-  const half = size / 2;
-  const minX = Math.floor(cx - half);
-  const maxX = Math.floor(cx + half);
-  const minY = Math.floor(cy - half);
-  const maxY = Math.floor(cy + half);
-  const radius = Math.floor(size * 0.18);
-
-  for (let y = minY; y <= maxY; y += 1) {
-    for (let x = minX; x <= maxX; x += 1) {
-      const dx = Math.min(Math.abs(x - minX), Math.abs(x - maxX));
-      const dy = Math.min(Math.abs(y - minY), Math.abs(y - maxY));
-      if (dx >= radius || dy >= radius || (dx * dx + dy * dy <= radius * radius)) {
-        if (x >= 0 && x < png.width && y >= 0 && y < png.height) {
-          setPixel(png, x, y, color);
-        }
-      }
-    }
-  }
-}
-
-function writePng(png, filePath) {
-  fs.writeFileSync(filePath, PNG.sync.write(png));
-}
-
-function generateIcon() {
-  const size = 1024;
-  const png = createPng(size, size, COLORS.bg);
-  const cx = size / 2;
-  const cy = size / 2;
-  drawCircle(png, cx, cy, size * 0.34, COLORS.accentAlt);
-  drawRoundedSquare(png, cx, cy, size * 0.42, COLORS.accent);
-  writePng(png, path.join(OUT_DIR, 'icon.png'));
-}
-
-function generateAdaptiveIcon() {
-  const size = 1024;
-  const png = createPng(size, size, null);
-  const cx = size / 2;
-  const cy = size / 2;
-  drawCircle(png, cx, cy, size * 0.34, COLORS.accentAlt);
-  drawRoundedSquare(png, cx, cy, size * 0.42, COLORS.accent);
-  writePng(png, path.join(OUT_DIR, 'adaptive-icon.png'));
-}
-
-function generateSplash() {
-  const width = 1242;
-  const height = 2436;
-  const png = createPng(width, height, COLORS.bg);
-  const cx = width / 2;
-  const cy = height / 2;
-  const base = Math.min(width, height);
-  drawCircle(png, cx, cy, base * 0.18, COLORS.accentAlt);
-  drawRoundedSquare(png, cx, cy, base * 0.22, COLORS.accent);
-  writePng(png, path.join(OUT_DIR, 'splash.png'));
-}
-
-function main() {
-  ensureDir(OUT_DIR);
-  generateIcon();
-  generateAdaptiveIcon();
-  generateSplash();
-  console.log('Assets generated in /assets');
-}
-
-main();
+render("assets/icon.png", 1024, "light");
+render("assets/icon-dark.png", 1024, "dark");
+render("assets/icon-tinted.png", 1024, "tinted");
+render("assets/adaptive-icon.png", 1024, "adaptive", 0.86);
+render("assets/splash.png", 1024, "adaptive", 0.4);
+for (const size of [180, 192, 512]) render(`public/icons/app-${size}.png`, size, "light");

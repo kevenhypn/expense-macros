@@ -1,0 +1,59 @@
+.glass-tab-dock {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding: 5px;
+}
+.glass-tab-material,
+.glass-tab-lens {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: 999px;
+}
+.glass-tab-material {
+  background: var(--card);
+  box-shadow: var(--glass-shadow);
+}
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .app:not([data-opaque="true"]) .glass-tab-material {
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(25px) saturate(175%);
+    backdrop-filter: blur(25px) saturate(175%);
+  }
+}
+.glass-tab-track {
+  display: grid;
+  position: relative;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.glass-tab-lens {
+  background: var(--selection);
+  transition: transform 0.3s cubic-bezier(0.25, 0.76, 0.3, 1.15);
+}
+.glass-tab-track[data-dragging="true"] .glass-tab-lens {
+  transition: none;
+  box-shadow: var(--glass-shadow);
+}
+.app .glass-tab-button {
+  position: relative;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: clamp(0.68rem, 2.9vw, 0.82rem);
+  font-weight: 600;
+  border-radius: 50px;
+}
+.glass-tab-icon {
+  display: flex;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .app .glass-tab-material {
+    background: var(--card) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}

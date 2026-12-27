@@ -1,154 +1,26 @@
-# Expense Macros — MVP Spec (Agent-Oriented)
+# Budgeting and storage
 
-This document describes the current MVP behavior and architecture so an AI agent can reason about improvements.
+## How the allowance works
 
-## Purpose
-A lightweight budgeting app that turns a monthly income, bills, and savings goal into a daily/period spending budget, then helps the user log transactions and track progress at a day and period level.
+The app uses the local calendar month. Planned take-home income less bills and savings gives the flexible budget. Percentage savings are rounded to whole cents. Transactions use signed US dollar amounts, and the calculation accumulates integer cents. Purchases are negative. Refunds are positive and keep the original category. Extra income is positive and increases the monthly budget.
 
-## Target User
-Someone who wants a simple, fast way to see:
-- How much they can spend today
-- How much they can spend for the current period (month)
-- Where spending is going by category
+A fixed daily target divides the planned flexible amount plus extra income received through the selected day by the number of calendar days. An adaptive target spreads the balance after earlier activity and income through the selected day across all remaining days, including the selected day.
 
-## Core MVP Features (Implemented)
-- Setup wizard to capture monthly income, period start date, recurring bills, and savings goal. `app/setup/index.tsx`
-- Auto-generated system transactions for Income, Bills, and Savings (non-editable). `lib/storage.ts`
-- Daily and period budget calculations based on config and logged transactions. `app/index.tsx`
-- Add, edit, delete, and undo-delete transactions with categories and optional notes. `app/index.tsx`
-- Category-based spending breakdowns (today and period). `app/index.tsx`
-- Local-only data storage using AsyncStorage. `lib/storage.ts`
-- Two main views: Day + Log and Period Breakdown. `app/index.tsx`
+Subtract net spending for the day, then cap the available amount at the actual balance through that day. Purchases made later in the month do not reduce an earlier day's available amount. The monthly summary includes the whole selected month. Pending and legacy system entries are excluded from totals. Manually logging bills or savings counts as an additional outflow beyond the monthly reserve.
 
-## Current Screens & Navigation
-- Root layout: Expo Router stack with `index` and `setup/index`. `app/_layout.tsx`
-- Setup Wizard (4 steps):
-  1) Income + period start date + rollover toggle
-  2) Recurring bills
-  3) Savings goal (percent or fixed)
-  4) Review + save
-  `app/setup/index.tsx`
-- Dashboard:
-  - Day view: Today’s budget card, period budget card, today’s spending list, add transaction modal, edit modal, undo delete snackbar.
-  - Period view: Period summary, full category breakdown, discretionary category breakdown, period log.
-  `app/index.tsx`
+## Data continuity
 
-## Data Model
-Defined in `types/index.ts`:
-- `Transaction`
-  - `amount` positive = income/reimbursement, negative = spending.
-  - `category` uses `TransactionCategory` union.
-  - `isSystem` marks auto-generated items (income, bills, savings).
-- `BudgetConfig`
-  - `monthlyIncome`, `startDate`, `bills[]`, `savingsGoal`, optional `rolloverUnspent`.
+Plan updates apply to the current month and later months. Earlier months retain their previous settings. Settings and entries stay in the original device storage, using `expense_macros_budget_config`, `expense_macros_transactions` and `expense_macros_history_v3`. The sample runs in memory. The web app checks for stale data before saving, keeps its original pre-migration snapshot, and attempts rollback on write errors. The native app uses AsyncStorage. There is no bank connection or ledger sync.
 
-## Storage
-Local persistence via AsyncStorage. `lib/storage.ts`
-- Config key: `expense_macros_budget_config`
-- Transactions key: `expense_macros_transactions`
-- No server, no sync, no authentication.
+The core engine is in `lib/budget.ts`. Both targets use `web/ledger.ts` for calculations, reconciliation, validation and plan history. The native application starts at `app/index.tsx`. The web view starts at `web/App.tsx` and uses in-page browser history for tabs and sheets.
 
-## Categories
-Defined in `types/index.ts` and styled in `lib/categoryStyles.ts`.
-- Spending categories: `Food`, `Shopping`, `Transport`, `Entertainment`, `Other`
-- System categories: `Bills`, `Savings`, `Income`
+## Import
 
-## Budget & Calculation Logic (Current Behavior)
-All main logic lives in `app/index.tsx` and `lib/storage.ts`.
+Paste a JSON backup or one pipe-delimited transaction per line. The six fields are date, signed amount, category, description, account and status.
 
-- **Available to Spend (base):**
-  `monthlyIncome - sum(bills) - savingsGoal`
-  computed by `calculateFinancials(config)` in `lib/storage.ts`.
+```text
+2025-08-04|-4.50|Food|Coffee|Card|posted
+2025-08-05|+9.00|Shopping|Return|Card|pending
+```
 
-- **System Transactions Generation:**
-  On save in setup, `regenerateSystemTransactions(config)` creates:
-  1) `Income` (+monthlyIncome)
-  2) `Bills` (each bill as negative)
-  3) `Savings` (negative, if > 0)
-  User-entered transactions are preserved. `lib/storage.ts`
-
-- **Income Adjustments:**
-  Any *user-entered* `Income` transactions add to available-to-spend for the period. `app/index.tsx`
-
-- **Period Budget (`periodLeft`):**
-  `availableToSpend + netDiscretionary`
-  where `netDiscretionary` is sum of spending-category transactions for current month.
-
-- **Daily Budget (fixed vs rollover):**
-  - Fixed: `availableToSpend / daysInMonth`
-  - Rollover:
-    - Iterate day-by-day, reducing remaining budget by actual spend
-    - Today’s budget is remaining budget divided by remaining days
-  `app/index.tsx`
-
-- **Today’s Budget (`todayLeft`):**
-  `dailyBudget - todaySpent`
-
-- **Spending Aggregations:**
-  - "Discretionary" includes only spending categories (excludes Bills, Savings, Income)
-  - Category breakdowns are based on absolute spend per category.
-  `app/index.tsx`
-
-## User Flows (MVP)
-- First run:
-  - No config -> redirect to setup. `app/index.tsx`
-  - Complete setup -> system transactions generated -> dashboard loads. `app/setup/index.tsx`
-
-- Add transaction:
-  - Choose IN/OUT, amount, category, optional note
-  - OUT is stored as negative; IN as positive
-  - Saved to AsyncStorage
-  `app/index.tsx`
-
-- Edit transaction:
-  - Edit date, amount, note, category via modal
-  - Amount sign preserves original sign (income vs spending)
-  `app/index.tsx`
-
-- Delete transaction:
-  - Soft delete with 5s undo window
-  - Undo restores previous list
-  `app/index.tsx`
-
-## Non-Goals / Out of Scope (Currently)
-- No cloud sync or multi-device support
-- No recurring custom schedules beyond monthly system entries
-- No analytics over multiple months
-- No authentication
-- No export/import
-
-## Known Constraints & Assumptions
-- Dates are stored as `YYYY-MM-DD` strings (local time).
-- Monthly period is derived from `selectedDateISO` month, not strictly from `startDate`.
-- Budgeting uses calendar months and `daysInMonth`, not a rolling 30-day period.
-- Transactions are stored as a flat list; no indices or pagination.
-
-## Tech Stack (Current)
-- React Native + Expo Router
-- NativeWind for styling
-- AsyncStorage for persistence
-- Reanimated for card animations
-- DateTimePicker for date selection
-`package.json`
-
-## Opportunities for Improvement (Shortlist)
-- Align “period” with the configured `startDate` instead of calendar months.
-- Add validation / masking for date and amount inputs.
-- Add import/export (CSV) for transactions.
-- Add charts or trend lines for longer-term insights.
-- Add category budget caps or alerts.
-- Add a “Reimbursement” or “Transfer” category to reduce confusion.
-- Add duplicate prevention for system transactions when config changes.
-
-## Open Questions for Product Direction
-- Should the budget period be calendar month or custom cycle (start date to start date)?
-- Should user-entered Income be treated as “extra” or replace monthly income?
-- Should Bills/Savings transactions be editable, or only changed via Setup?
-- Should multi-currency or locale-specific formatting be supported?
-
-## Primary Files
-- `app/index.tsx` — Dashboard UI + calculations
-- `app/setup/index.tsx` — Setup wizard
-- `lib/storage.ts` — Storage + system transaction generation + calculation helpers
-- `types/index.ts` — Core types
-- `components/*` — UI components
+Review the import before confirming. A posted match can clear a pending transaction. Replaying the same import skips existing entries.
