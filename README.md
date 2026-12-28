@@ -1,5 +1,7 @@
 # Expense Macros
 
+**New computer?** Start with the [MacBook and Codex handoff](CODEX-HANDOFF.md). The [project context](context/README.md) covers the current source, design decisions, release history and known gaps. Use branch `port`.
+
 > On Windows, start with [WINDOWS-SETUP.md](WINDOWS-SETUP.md) and double-click **Start Expense Macros.cmd**. Tap the month budget card in Activity to see day-by-day spending.
 
 A daily spending tracker for iPhone, Android and the web. The app uses Expo SDK 58, React Native 0.88, React 19 and TypeScript. All amounts are in US dollars.
@@ -7,15 +9,15 @@ A daily spending tracker for iPhone, Android and the web. The app uses Expo SDK 
 ## Everyday use
 
 - **Today** shows the amount available after daily spending and the remaining monthly balance. Tap the amount label for the calculation, the monthly gauge for activity, or a day to review its entries. Blue bars show posted purchases and green bars show refunds. Income and pending items stay out of the chart.
-- **Add** opens a purchase, refund or extra income sheet. Check how the daily and monthly amounts change before saving. Mark an entry pending to exclude it from totals until it posts.
+- **Add** opens a transaction sheet for purchases, paychecks, other income, refunds, reimbursements, loans and transfers. Match bill payments to a recurring bill to avoid double counting. Check how the daily and monthly amounts change before saving. Mark an entry pending to exclude it from totals until it posts.
 - **Activity** lets you search, filter, import, edit and delete transactions. You can undo a deletion. The month estimate uses the average posted net spending through today.
-- **Plan** reserves recurring bills and savings before calculating your spending allowance. Choose the fixed or adaptive pace. A new installation opens an isolated sample ledger. Set up your own plan to begin saving entries.
+- **Plan** lets you choose expected income or posted receipts for a selected month. It reserves recurring bills and savings before calculating your spending allowance. Choose the fixed or adaptive pace. A new installation opens an isolated sample ledger. Setting up a plan or recording your first income starts your own budget without the sample entries.
 
 [Open the hosted browser companion](https://expense-macros-sync-712.firebaseapp.com/).
 
 ## On iPhone
 
-Use the native Expo app on iOS. A signed iOS build supports Google Sign-In. On a PC, open the browser companion and sign in with the same account. Safari’s **Add to Home Screen** remains available for users who prefer the browser companion on their phone.
+Use the native Expo app on iOS. Open the circular profile button at the top right to sign in. Expo Go supports email sign-in when configured. Native Google sign-in requires a configured iOS build and still needs physical-device verification. On a PC, open the browser companion and sign in with the same account. Safari’s **Add to Home Screen** remains available for users who prefer the browser companion on their phone.
 
 ## Data storage
 

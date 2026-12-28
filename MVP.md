@@ -2,15 +2,17 @@
 
 ## How the allowance works
 
-The app uses the local calendar month. Planned take-home income less bills and savings gives the flexible budget. Percentage savings are rounded to whole cents. Transactions use signed US dollar amounts, and the calculation accumulates integer cents. Purchases are negative. Refunds are positive and keep the original category. Extra income is positive and increases the monthly budget.
+Choose a month in Plan. **Expected income** uses the amount you set for that month. Paychecks and other income track progress toward it, even when you earn more. **Income received** adjusts the budget as posted income changes. Plans saved before this choice existed keep the higher of projection and receipts until edited. Pending and automatic system rows stay out of the totals.
 
-A fixed daily target divides the planned flexible amount plus extra income received through the selected day by the number of calendar days. An adaptive target spreads the balance after earlier activity and income through the selected day across all remaining days, including the selected day.
+Subtract bills and savings once. The monthly percentage can exceed 100%. Available today has a floor of zero, with the monthly deficit shown separately. See [budget and data](context/budget-and-data.md) for the full calculation.
 
-Subtract net spending for the day, then cap the available amount at the actual balance through that day. Purchases made later in the month do not reduce an earlier day's available amount. The monthly summary includes the whole selected month. Pending and legacy system entries are excluded from totals. Manually logging bills or savings counts as an additional outflow beyond the monthly reserve.
+A fixed daily target divides the flexible amount by the number of calendar days. An adaptive target spreads the balance after earlier spending across all remaining days, including the selected day.
+
+Match bill payments to their recurring bill. Partial payments consume that reserve first and only the excess reduces flexible funds. Refunds and reimbursements affect the budget by default. Loans and transfers start excluded. Each of these four types has an Affects budget switch.
 
 ## Data continuity
 
-Plan updates apply to the current month and later months. Earlier months retain their previous settings. Guest budgets use `expense_macros_budget_config`, `expense_macros_transactions` and `expense_macros_history_v3` in browser storage or native AsyncStorage. The sample runs in memory. The browser checks for stale local data before saving and attempts rollback on write errors.
+Edits apply only to the selected month. Existing plans retain their previous dates until edited. Guest budgets use `expense_macros_budget_config`, `expense_macros_transactions` and `expense_macros_history_v3` in browser storage or native AsyncStorage. The sample runs in memory.
 
 Verified accounts use a separate [Firebase ledger](FIREBASE-SETUP.md). Online saves merge unrelated edits and reject conflicting changes to the same entry or monthly plan. Copying a device budget into an empty account leaves the original guest budget intact. There is no bank connection.
 
