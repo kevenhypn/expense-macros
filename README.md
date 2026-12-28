@@ -11,15 +11,17 @@ A daily spending tracker for iPhone, Android and the web. The app uses Expo SDK 
 - **Activity** lets you search, filter, import, edit and delete transactions. You can undo a deletion. The month estimate uses the average posted net spending through today.
 - **Plan** reserves recurring bills and savings before calculating your spending allowance. Choose the fixed or adaptive pace. A new installation opens an isolated sample ledger. Set up your own plan to begin saving entries.
 
+[Open the hosted browser companion](https://expense-macros-sync-712.firebaseapp.com/).
+
 ## On iPhone
 
-Open the HTTPS site in Safari, choose **Share → Add to Home Screen**, enable **Open as Web App** and select **Add**. Open the installed app online before using it offline. Keep using the same installation for your ledger.
+Use the native Expo app on iOS. A signed iOS build supports Google Sign-In. On a PC, open the browser companion and sign in with the same account. Safari’s **Add to Home Screen** remains available for users who prefer the browser companion on their phone.
 
 ## Data storage
 
-This version saves budgets and transactions locally. There is no backend for saved data or syncing. Adding backend storage is the next step.
+With a configured [Firebase project](FIREBASE-SETUP.md), Google or verified email sign-in syncs plans and transactions across the native app and browser. The app also supports a separate device-only budget. Sign in and choose **Copy this device’s budget** to copy your saved guest budget into an empty account. Sign out to return to the original guest budget.
 
-The web app, Expo Go and a signed build each have separate device storage. Export a private backup before moving data. Web settings export a JSON file. The native Plan screen shares JSON text through the system share sheet. Restore a complete backup into an empty installation. On an existing ledger, the import preview merges entries and preserves the current plan.
+Web settings export a JSON file. The native Plan screen shares JSON text through the system share sheet. Restore a complete backup into an empty ledger. On an existing ledger, the import preview merges entries and preserves the current plan.
 
 ## Development
 
@@ -32,7 +34,7 @@ npm test
 npm start
 ```
 
-To open the project in Expo Go for SDK 58 on an iPhone, connect the Mac and iPhone to the same network and run:
+To open the project in Expo Go for SDK 58 on an iPhone, connect the computer and iPhone to the same network and run:
 
 ```sh
 EXPO_NO_DEV_MENU=1 npm start -- --go --lan --clear
@@ -50,5 +52,7 @@ python3 -m http.server 8744 --bind 127.0.0.1 --directory dist
 ```
 
 Open [the local preview](http://127.0.0.1:8744/). With Playwright, WebKit and Chrome available, run `node scripts/check-web.cjs` in another terminal. Set `TEST_URL` for a different port or `CHECK_SHOTS` to save images. The tests run in disposable contexts with synthetic budgets.
+
+For account and sync tests, start the [local Firebase emulators](FIREBASE-SETUP.md#local-verification) and run `npm run test:sync`. The same guide covers the browser test for concurrent imports, edits and sign-out.
 
 For a subpath deployment, set `EXPENSE_MACROS_BASE_PATH` before running the web build. Run `npm run assets:generate` to regenerate the light, dark, tinted, adaptive and Home Screen artwork. See [the budgeting notes](MVP.md) for storage and calculation details.

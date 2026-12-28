@@ -1,8 +1,8 @@
 import { useState, useRef, useEffect, type ReactNode } from "react";
 import { X, Trash2, Plus, ChevronLeft, ArrowRight } from "lucide-react-native";
 import { money, amountValue, expenseCategories, planTotals, isDate } from "../lib/budget";
-import { parseTransactionImport } from "../lib/transactionImport";
-import { id, kind, reconcile, same, metrics, month, validate, sum, norm, type Ledger } from "./ledger";
+import { reviewImport } from "../lib/importReview";
+import { id, kind, same, metrics, month, sum, norm, type Ledger } from "./ledger";
 import { Line, short, long, categories } from "./Dashboard";
 import type { BudgetConfig, Transaction, TransactionCategory } from "../types";
 
@@ -561,18 +561,14 @@ export function Importer({
 }: {
   data: Ledger;
   today: string;
-  apply: (d: Ledger, date: string) => void;
+  apply: (review: ReturnType<typeof reviewImport>, date: string) => void;
 }) {
   const [input, setInput] = useState("");
   const [error, fail] = useState("");
-  const [review, setReview] = useState<{ batch: ReturnType<typeof reconcile>; backup?: Ledger }>();
+  const [review, setReview] = useState<ReturnType<typeof reviewImport>>();
   function parse() {
     try {
-      const backup = input.trim().startsWith("{") ? validate(JSON.parse(input)) : undefined;
-      if (backup && !backup.config && !backup.transactions.length) throw Error("Backup has no plan.");
-      const rows = backup ? backup.transactions : parseTransactionImport(input, today);
-      const batch = reconcile(data.transactions, rows);
-      setReview({ batch, backup });
+      setReview(reviewImport(data, input, today));
       fail("");
     } catch (e) {
       fail((e as Error).message);
@@ -580,7 +576,7 @@ export function Importer({
   }
   const batch = review?.batch;
   const rows = batch ? [...batch.additions, ...batch.cleared] : [];
-  const restore = review?.backup && !data.config && !data.transactions.length;
+  const restore = review?.restore;
   return (
     <div className="stack">
       {!review ? (
@@ -634,7 +630,7 @@ export function Importer({
           {review.backup && (
             <small>
               {restore
-                ? "Restore plan and history on this empty device."
+                ? "Restore the entries and any saved plan and history to your empty budget."
                 : "Only new entries will merge. Your saved plan stays unchanged."}
             </small>
           )}
@@ -655,7 +651,7 @@ export function Importer({
             disabled={!rows.length && !restore}
             onClick={() =>
               apply(
-                restore ? review.backup! : { ...data, transactions: review.batch.next },
+                review,
                 rows
                   .map((x) => x.date)
                   .sort()

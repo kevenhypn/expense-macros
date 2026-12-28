@@ -1071,6 +1071,12 @@ body,
   min-width: 140px;
   display: block;
 }
+/* The transparent picker must fit its label between the two date arrows. */
+.app .dateControl input[type="date"] {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 0;
+}
 .app input[type="checkbox"] {
   appearance: none;
   position: relative;

@@ -3,6 +3,7 @@ import { Alert, Pressable, Share, View } from "react-native";
 import { ChevronLeft, ChevronRight, History, Share as Export, Download, type LucideIcon } from "lucide-react-native";
 import { dateLabel, money, moveDay, moveMonth } from "../lib/budget";
 import { metrics, month, type Ledger } from "../web/ledger";
+import { hasLedger } from "../lib/syncLedger";
 import { IconButton, Txt, useTheme } from "./ui";
 
 export function DataTools({ data, openImport, openHistory }: {
@@ -33,7 +34,7 @@ export function DataTools({ data, openImport, openHistory }: {
     {action("Monthly history", History, openHistory)}
     <View style={s.divider} />
     {action("Import entries or backup", Download, openImport)}
-    {data.config && <>
+    {hasLedger(data) && <>
       <View style={s.divider} />
       {action("Share backup", Export, exportData, sharing)}
       <Txt style={s.muted}>Your backup contains private financial information. Save the JSON text somewhere only you can access.</Txt>

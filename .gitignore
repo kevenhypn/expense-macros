@@ -38,3 +38,9 @@ yarn-error.*
 
 expo-env.d.ts
 # @end expo-cli
+
+# Firebase emulator
+.firebase/
+firebase-debug*.log
+firestore-debug.log
+ui-debug.log

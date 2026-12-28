@@ -19,6 +19,8 @@ self.addEventListener("fetch", event => {
   const { request } = event;
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
+  // Let Firebase Hosting serve its authentication handler and helper iframe directly.
+  if (url.pathname.startsWith("/__/")) return;
   if (request.mode === "navigate" && (url.pathname === scope.pathname || url.pathname === new URL(appShell).pathname)) {
     // Serve the matching HTML and assets from one build until the next worker activates.
     event.respondWith(caches.open(cacheName).then(async cache => (await cache.match(appShell)) ?? fetch(request)));

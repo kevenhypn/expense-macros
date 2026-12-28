@@ -12,6 +12,8 @@
 <main>
   <a href="./">Expense Macros</a>
   <h1>Privacy</h1>
-  <p>Your budget, bills, and transaction log stay in local storage on the device and app you use. Expense Macros has no accounts, bank connection, ads, or analytics.</p><p>The web version downloads its app files from its host. Your plan and entries are never sent to the host. Clearing browser data or removing the app can remove your entries.</p>
+  <p>When you use Expense Macros without signing in, your budget and transactions are saved on that device. Clearing browser data or removing the app can remove device-only data.</p>
+  <p>If you sign in, Firebase Authentication processes your sign-in and account details. Your signed-in budget, bills, savings plan, and transactions are stored in Cloud Firestore so the native app and browser can show the same ledger. Access rules limit each account to its own ledger. You choose whether to copy an existing device-only budget.</p>
+  <p>Expense Macros does not connect to bank accounts, show ads, or use app analytics. JSON backups contain private financial data. Keep them somewhere only you can access.</p>
 </main>
 </html>

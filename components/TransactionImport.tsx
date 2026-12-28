@@ -1,36 +1,31 @@
 import { useState } from "react";
 import { Keyboard, Text, View } from "react-native";
 import { expenseCategories, isoDate, money } from "../lib/budget";
-import { parseTransactionImport } from "../lib/transactionImport";
-import { reconcile, sum, validate, type Ledger } from "../web/ledger";
-import type { Transaction } from "../types";
+import { reviewImport } from "../lib/importReview";
+import { sum, type Ledger } from "../web/ledger";
 import { Action, Field, Txt, useTheme } from "./ui";
 
-export function TransactionImport({ busy, error, onSave, onCancel, transactions = [], restore }: {
-  busy: boolean; error?: string; onSave: (entries: Transaction[]) => void; onCancel: () => void;
-  transactions?: Transaction[]; restore?: (backup: Ledger) => void;
+export function TransactionImport({ busy, error, onSave, onCancel, ledger }: {
+  busy: boolean; error?: string; onSave: (review: ReturnType<typeof reviewImport>) => void; onCancel: () => void;
+  ledger: Ledger;
 }) {
   const { c, s } = useTheme();
   const [input, setInput] = useState("");
   const [issue, setIssue] = useState("");
-  const [review, setReview] = useState<Transaction[] | null>(null);
-
-  const [backup, setBackup] = useState<Ledger>();
+  const [review, setReview] = useState<ReturnType<typeof reviewImport>>();
 
   function reviewInput() {
     Keyboard.dismiss();
     try {
-      const imported = input.trim().startsWith("{") ? validate(JSON.parse(input)) : undefined;
-      if (imported && !imported.config) throw new Error("This backup is missing a plan.");
-      setBackup(imported);
-      setReview(imported ? imported.transactions.filter(x => !x.isSystem) : parseTransactionImport(input));
+      setReview(reviewImport(ledger, input));
       setIssue("");
     } catch (failure) {
       setIssue(failure instanceof Error ? failure.message : "Could not read the transactions.");
     }
   }
-  const canRestore = backup && restore;
-  const batch = review && reconcile(transactions, review);
+  const backup = review?.backup;
+  const canRestore = review?.restore;
+  const batch = review?.batch;
   const rows = batch ? [...batch.additions, ...batch.cleared] : [];
   const posted = rows.filter(tx => !tx.pending);
   const pending = rows.filter(tx => tx.pending);
@@ -40,7 +35,7 @@ export function TransactionImport({ busy, error, onSave, onCancel, transactions 
     {review && batch ? <>
       <View style={[s.panel, s.panelBody]}>
         {backup && <Txt style={s.muted}>{canRestore
-          ? "The plan and history from this backup will replace the sample."
+          ? "This will restore the entries and any saved plan and history to your empty budget."
           : "Only new entries and posted updates will merge. Your current plan stays unchanged."}</Txt>}
         <Txt style={s.label}>{batch.additions.length} new · {batch.cleared.length} now posted · {batch.skipped} skipped</Txt>
         <Txt style={s.muted}>Change in balance {money(sum(posted))}</Txt>
@@ -48,9 +43,9 @@ export function TransactionImport({ busy, error, onSave, onCancel, transactions 
         {!rows.length && !canRestore && <Txt style={s.muted}>All of these entries are already in your activity.</Txt>}
       </View>
       {!!error && <Text accessibilityRole="alert" style={{ color: c.error }}>{error}</Text>}
-      <Action disabled={busy || (!rows.length && !canRestore)} onPress={() => backup && restore ? restore(backup) : onSave(review)}>
+      <Action disabled={busy || (!rows.length && !canRestore)} onPress={() => onSave(review)}>
         {busy ? "Saving…" : canRestore ? "Restore backup" : "Confirm import"}</Action>
-      <Action tone="soft" disabled={busy} onPress={() => setReview(null)}>Edit pasted rows</Action>
+      <Action tone="soft" disabled={busy} onPress={() => setReview(undefined)}>Edit pasted rows</Action>
       {!!rows.length && <View style={[s.panel, s.panelBody]}>
         {rows.map(row => <View key={row.id} accessible style={[s.between, { flexWrap: "wrap", gap: 8 }]}>
           <View style={{ flexShrink: 1, gap: 4 }}>

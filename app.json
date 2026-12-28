@@ -44,8 +44,17 @@
     },
     "icon": "./assets/icon.png",
     "extra": {
-      "privacyPolicyUrl": "https://kevenhypn.github.io/expense-macros/privacy.html",
-      "supportUrl": "https://kevenhypn.github.io/expense-macros/support.html"
-    }
+      "privacyPolicyUrl": "https://expense-macros-sync-712.firebaseapp.com/privacy.html",
+      "supportUrl": "https://expense-macros-sync-712.firebaseapp.com/support.html",
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "84297458-76fc-4017-baa7-b428ac896716"
+      }
+    },
+    "owner": "kevenhyp"
   }
 }

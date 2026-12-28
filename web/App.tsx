@@ -23,6 +23,9 @@ import {
 import { GlassTabBar } from "../components/GlassTabBar";
 import { dateLabel, moveMonth, moveDay, isoDate, expenseCategories, money, planTotals } from "../lib/budget";
 import { sampleData } from "../lib/demo";
+import { useAccount, type Account } from "../lib/useAccount";
+import { hasLedger } from "../lib/syncLedger";
+import { AccountPanel } from "./AccountPanel";
 import type { Transaction } from "../types";
 import { Balance, Chart, Rows, Summary, Breakdown, Line, short, long, label, tone } from "./Dashboard";
 import { Entry, PlanEditor, Importer, Sheet, draftKey } from "./Forms";
@@ -36,7 +39,7 @@ const tabs = [
 ] as const;
 type Tab = (typeof tabs)[number]["name"];
 type Dialog = "log" | "plan" | "history" | "data" | "import" | "details" | "day" | "start";
-type Notice = { message: string; undo?: Ledger };
+type Notice = { message: string; undo?: { before: Ledger; after: Ledger } };
 const names = {
   log: "New transaction",
   plan: "Monthly plan",
@@ -60,6 +63,16 @@ function download(data: unknown, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 export default function App() {
+  const cloud = useAccount();
+  if (cloud.user && !cloud.uid) return <div key={cloud.user.uid} className="app"><main className="stack">
+    <h1>Verify your email</h1>
+    <AccountPanel account={cloud} />
+  </main></div>;
+  return <BudgetApp key={cloud.uid ? `cloud:${cloud.uid}` : "local"} cloud={cloud} />;
+}
+
+function BudgetApp({ cloud }: { cloud: Account }) {
+  const storageDraftKey = cloud.uid ? `${draftKey}:${cloud.uid}` : draftKey;
   const [storage, setStorage] = useState<ReturnType<typeof read>>();
   const [broken, setBroken] = useState(false);
   const [today, setToday] = useState(isoDate),
@@ -67,6 +80,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("Today"),
     [modal, setModal] = useState<Dialog>();
   const [edit, setEdit] = useState<Transaction>();
+  const [editBase, setEditBase] = useState<Ledger>();
   const [preview, setPreview] = useState<Ledger>();
   const [draft, setDraft] = useState(""),
     [error, setError] = useState("");
@@ -79,8 +93,9 @@ export default function App() {
   const [year, setYear] = useState(Number(today.slice(0, 4)));
   const scroller = useRef<HTMLDivElement>(null);
   const saving = useRef(false);
+  const [syncing, setSyncing] = useState(false);
   // Sheets get a real browser history entry so the iOS edge gesture dismisses them.
-  const stack = useRef<{ modal: Dialog; edit?: Transaction }[]>([]);
+  const stack = useRef<{ modal: Dialog; edit?: Transaction; base?: Ledger }[]>([]);
   const dismissing = useRef(false);
   const tabRef = useRef<Tab>("Today");
   const tabHash = (value: Tab) => (value === "Today" ? "#today" : value === "Activity" ? "#activity" : "#plan");
@@ -101,12 +116,14 @@ export default function App() {
       if (dialog) {
         setModal(dialog.modal);
         setEdit(dialog.edit);
+        setEditBase(dialog.base);
         setError("");
         return;
       }
       setModal(undefined);
       setError("");
       setEdit(undefined);
+      setEditBase(undefined);
       const target = tabs.find((t) => tabHash(t.name) === location.hash)?.name || "Today";
       if (target !== tabRef.current) {
         tabRef.current = target;
@@ -134,13 +151,13 @@ export default function App() {
       setToday(day);
       setDate(day);
       setStorage(current);
-      setDraft(localStorage.getItem(draftKey) || "");
-      if (!current.data.config && !current.data.transactions.length)
+      setDraft(localStorage.getItem(storageDraftKey) || "");
+      if (!cloud.uid && !hasLedger(current.data))
         setPreview({ ...sampleData(day), history: {} });
     } catch {
       setBroken(true);
     }
-  }, []);
+  }, [cloud.uid, storageDraftKey]);
   useEffect(() => {
     const tick = () => {
       const now = isoDate();
@@ -164,7 +181,7 @@ export default function App() {
       return () => clearTimeout(timer);
     }
   }, [notice]);
-  if (broken)
+  if (broken && !cloud.uid)
     return (
       <div className="app">
         <main>
@@ -176,14 +193,20 @@ export default function App() {
         </main>
       </div>
     );
-  if (!storage)
+  const personal = cloud.uid ? cloud.ledger : storage?.data;
+  if (cloud.ready && cloud.uid && !personal) return <div className="app"><main className="stack">
+    <h1>Cloud budget</h1>
+    {!cloud.problem && <p role="status">Opening your budget…</p>}
+    <AccountPanel account={cloud} local={storage?.data} />
+  </main></div>;
+  if (!cloud.ready || !personal)
     return (
       <div className="app loading" role="status">
         <LoaderCircle size={26} />
         Opening your budget…
       </div>
     );
-  const real = storage.data;
+  const real = personal;
   const data = preview || real;
   const p = data.config || {
     monthlyIncome: 0,
@@ -217,14 +240,17 @@ export default function App() {
     setModal(undefined);
     setError("");
     setEdit(undefined);
+    setEditBase(undefined);
   }
   function show(d: Dialog, entry?: Transaction) {
     const depth = window.history.state?.emDepth || 0;
-    if (dismissing.current) return;
+    if (dismissing.current || saving.current) return;
     // The router initializes the root entry after hydration. Mark it on first use.
     if (!depth) window.history.replaceState({ ...window.history.state, emDepth: 0 }, "", location.href);
     stack.current = stack.current.slice(0, depth);
-    stack.current.push({ modal: d, edit: entry });
+    const base = cloud.uid ? real : undefined;
+    stack.current.push({ modal: d, edit: entry, base });
+    setEditBase(base);
     window.history.pushState({ ...window.history.state, emDepth: depth + 1 }, "", location.href);
     setEdit(entry);
     setError("");
@@ -250,34 +276,37 @@ export default function App() {
     setFilter("All");
     scroller.current?.scrollTo(0, 0);
   }
-  function save(next: Ledger, message: string, undo = false, realSave = false) {
+  async function save(next: Ledger, message: string, undo = false, realSave = false, base = real, copy = false) {
     if (saving.current) return false;
     saving.current = true;
     try {
-      if (preview && !realSave) {
+      let change = { before: data, after: next };
+      if (cloud.uid) {
+        setSyncing(true);
+        change = await cloud.save(base, next, copy);
+      } else if (preview && !realSave) {
         setPreview(next);
         message += " · Sample only";
       } else {
         setStorage(write(next, storage!.raw));
         setPreview(undefined);
       }
-      notify({ message, undo: undo ? data : undefined });
+      notify({ message, undo: undo && change.before !== change.after ? change : undefined });
       close(true);
       return true;
     } catch (e) {
       setError((e as Error).message);
       return false;
     } finally {
-      setTimeout(() => {
-        saving.current = false;
-      }, 240);
+      setSyncing(false);
+      saving.current = false;
     }
   }
   function updateDraft(s: string) {
     setDraft(s);
     try {
-      if (s) localStorage.setItem(draftKey, s);
-      else localStorage.removeItem(draftKey);
+      if (s) localStorage.setItem(storageDraftKey, s);
+      else localStorage.removeItem(storageDraftKey);
     } catch {
       setError("Draft could not be stored. Keep the editor open.");
     }
@@ -597,9 +626,9 @@ export default function App() {
                 <h2>Manage data</h2>
                 <button className="secondary" onClick={prefs}>
                   <LockKeyhole size={17} />
-                  Backup & import
+                  {cloud.configured ? "Account, backup & import" : "Backup & import"}
                 </button>
-                <small>Saved only in this browser or Home Screen installation.</small>
+                <small>{cloud.uid ? cloud.online ? "Synced to your account." : "Waiting for cloud connection." : "Saved on this device."}</small>
               </section>
             </div>
             <section className="card">
@@ -632,7 +661,10 @@ export default function App() {
           <Check size={17} />
           {notice.message}
           {notice.undo && (
-            <button className="link" onClick={() => save(notice.undo!, "Restored")}>
+            <button className="link" disabled={syncing} onClick={() => {
+              const change = notice.undo;
+              if (change) void save(change.before, "Restored", false, false, change.after);
+            }}>
               Undo
             </button>
           )}
@@ -645,10 +677,11 @@ export default function App() {
         <Sheet
           key={modal}
           title={edit ? "Edit transaction" : names[modal]}
-          close={() => close()}
+          close={() => { if (!saving.current) close(); }}
           error={error}
           back={(window.history.state?.emDepth || 0) > 1}
         >
+          {syncing && <small role="status">Saving to your account…</small>}
           {modal === "log" && (
             <Entry
               sample={!!preview}
@@ -656,33 +689,32 @@ export default function App() {
               entry={edit}
               date={tab === "Activity" && month(date) === month(today) ? today : date}
               today={today}
-              save={(x) => {
+              save={async (x) => {
+                const base = editBase ?? data;
                 const transactions = edit
-                  ? data.transactions.map((t) => (t.id === x.id ? x : t))
-                  : [x, ...data.transactions];
-                if (save({ ...data, transactions }, edit ? "Changes saved" : kind(x) + " added", true)) {
+                  ? base.transactions.map((t) => (t.id === x.id ? x : t))
+                  : [x, ...base.transactions];
+                if (await save({ ...base, transactions }, edit ? "Changes saved" : kind(x) + " added", true, false, base)) {
                   setDate(x.date);
                   setSearch("");
                   setFilter("All");
                 }
               }}
-              remove={() =>
-                save(
-                  { ...data, transactions: data.transactions.filter((t) => t.id !== edit?.id) },
-                  "Entry deleted",
-                  true,
-                )
-              }
+              remove={() => {
+                const base = editBase ?? data;
+                void save({ ...base, transactions: base.transactions.filter((t) => t.id !== edit?.id) }, "Entry deleted", true, false, base);
+              }}
             />
           )}
           {modal === "plan" && (
             <PlanEditor
               draft={draft}
               update={updateDraft}
-              plan={real.config}
+              plan={(editBase ?? real).config}
               today={today}
-              save={(next) => {
-                if (save(changePlan(real, next, today), "Plan saved", false, true)) {
+              save={async (next) => {
+                const base = editBase ?? real;
+                if (await save(changePlan(base, next, today), "Plan saved", false, true, base)) {
                   updateDraft("");
                   jump(real.config ? "Plan" : "Today");
                 }
@@ -771,6 +803,7 @@ export default function App() {
           )}
           {modal === "data" && (
             <div className="stack">
+              <AccountPanel account={cloud} local={storage?.data} />
               <h3>Appearance</h3>
               <div className="segments wide">
                 {(["system", "light", "dark"] as const).map((key) => (
@@ -807,12 +840,12 @@ export default function App() {
               </label>
               <h3>Data & backup</h3>
               <p>
-                This installation stores your budget locally. Export a backup before changing devices or removing
-                the app. Keep the file private.
+                {cloud.uid ? "Your signed-in budget is saved to your account. Keep exported backups private."
+                  : "This installation stores your budget locally. Export a backup before removing the app. Keep the file private."}
               </p>
               <button
                 className="secondary"
-                disabled={!real.config && !real.transactions.length}
+                disabled={!hasLedger(real)}
                 onClick={() => download(real, "Expense-Macros-" + today)}
               >
                 <Download size={18} />
@@ -827,7 +860,7 @@ export default function App() {
               </button>
               <small>
                 On iPhone, use Safari’s Share menu and choose Add to Home Screen. Keep using the same installation
-                to access its saved data.
+                to access its local data.
               </small>
             </div>
           )}
@@ -841,8 +874,8 @@ export default function App() {
               <Importer
                 data={real}
                 today={today}
-                apply={(next, d) => {
-                  if (save(next, "Import saved", !preview, true)) go(d > today ? today : d);
+                apply={async ({ base, next, restore }, d) => {
+                  if (await save(next, "Import saved", !preview, true, base, restore)) go(d > today ? today : d);
                 }}
               />
             </>

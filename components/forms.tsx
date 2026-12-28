@@ -283,7 +283,7 @@ export function TransactionForm({ entry, initialDate, busy, error, onClose, onSa
   </Modal>;
 }
 
-export function PlanSummary({ config, onEdit, sample }: { config: BudgetConfig; onEdit: () => void; sample?: boolean }) {
+export function PlanSummary({ config, onEdit, sample, synced }: { config: BudgetConfig; onEdit: () => void; sample?: boolean; synced: boolean }) {
   const { c, s } = useTheme();
   const values = planTotals(config);
   const items = [
@@ -329,7 +329,8 @@ export function PlanSummary({ config, onEdit, sample }: { config: BudgetConfig; 
     <View style={[s.row, { gap: 8, paddingHorizontal: 16 }]}>
       <LockKeyhole size={15} color={c.muted} />
       <Txt style={[s.muted, { flex: 1, fontSize: 14 }]}>
-        {sample ? "Your plan starts without sample entries." : "Your plan and entries stay on this device."}
+        {sample ? "Your plan starts without sample entries." : synced
+          ? "Your plan and entries sync through your account." : "Your plan and entries stay on this device."}
       </Txt>
     </View>
   </>;
@@ -356,8 +357,8 @@ function validDraft(form: PlanDraft | null): form is PlanDraft {
     && form.bills.every(b => !!b && typeof b.name === "string" && typeof b.amount === "string" && typeof b.id === "string");
 }
 
-export function PlanForm({ config, onSave, onCancel, busy, error }: {
-  config: BudgetConfig | null; onSave: (config: BudgetConfig) => void; onCancel: () => void; busy: boolean; error?: string;
+export function PlanForm({ config, onSave, onCancel, busy, error, draftStorageKey = nativeDraftKey }: {
+  config: BudgetConfig | null; onSave: (config: BudgetConfig) => void; onCancel: () => void; busy: boolean; error?: string; draftStorageKey?: string;
 }) {
   const { c, s } = useTheme();
   const base = JSON.stringify(config);
@@ -370,7 +371,7 @@ export function PlanForm({ config, onSave, onCancel, busy, error }: {
   const blocked = busy || draftState !== "ready";
   useEffect(() => {
     let active = true;
-    AsyncStorage.getItem(nativeDraftKey).then(raw => {
+    AsyncStorage.getItem(draftStorageKey).then(raw => {
       if (!active || raw === null) return;
       const draft = JSON.parse(raw);
       if (draft?.base !== base) return;
@@ -381,7 +382,7 @@ export function PlanForm({ config, onSave, onCancel, busy, error }: {
       if (active) setDraftError("Couldn’t load your draft. Your monthly plan is unchanged.");
     }).finally(() => { if (active) setDraftState("ready"); });
     return () => { active = false; };
-  }, [base]);
+  }, [base, draftStorageKey]);
 
   async function storeDraft(discard = false) {
     if (blocked) return;
@@ -391,12 +392,12 @@ export function PlanForm({ config, onSave, onCancel, busy, error }: {
     setSaveError("");
     try {
       if (discard) {
-        await AsyncStorage.removeItem(nativeDraftKey);
+        await AsyncStorage.removeItem(draftStorageKey);
         setFields(planFields(config));
         setIssue("");
         setSaved(null);
       } else {
-        await AsyncStorage.setItem(nativeDraftKey, JSON.stringify({ base, form: fields }));
+        await AsyncStorage.setItem(draftStorageKey, JSON.stringify({ base, form: fields }));
         setSaved(fields);
       }
       AccessibilityInfo.announceForAccessibility(discard ? "Draft discarded" : "Draft saved on this device");

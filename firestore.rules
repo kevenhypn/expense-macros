@@ -1,0 +1,30 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid
+        && request.auth.token.email_verified == true;
+    }
+
+    function validHeader() {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['version', 'pages']) && data.version == 1
+        && data.pages is int && data.pages >= 1 && data.pages <= 20;
+    }
+
+    function validPage() {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['content']) && data.content is string
+        && data.content.size() >= 1 && data.content.size() <= 100000;
+    }
+
+    match /users/{uid}/ledger/{part} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid) && (
+        (part == 'meta' && validHeader()) ||
+        (part.matches('page-([0-9]|1[0-9])') && validPage())
+      );
+      allow delete: if isOwner(uid) && part.matches('page-([0-9]|1[0-9])');
+    }
+  }
+}

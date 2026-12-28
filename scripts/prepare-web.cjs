@@ -18,11 +18,15 @@ fs.writeFileSync(path.join(root, ".nojekyll"), "");
 for (const page of ["privacy.html", "support.html"]) fs.copyFileSync(path.join("docs", page), path.join(root, page));
 
 function tree(dir) {
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(file =>
-    file.isDirectory() ? tree(path.join(dir, file.name)) : [path.join(dir, file.name)],
-  );
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(file => {
+    // Hosting excludes hidden metadata like _expo/.routes.json. Even one
+    // missing response fails cache.addAll and prevents worker installation.
+    if (file.name.startsWith(".") || (dir === root && ["node_modules", "firebase.json", "sw.js"].includes(file.name))) return [];
+    const child = path.join(dir, file.name);
+    return file.isDirectory() ? tree(child) : [child];
+  });
 }
-const files = tree(root).filter(file => ![".nojekyll", "sw.js"].includes(path.basename(file))).sort();
+const files = tree(root).sort();
 const worker = fs.readFileSync("scripts/worker.js");
 const hash = createHash("sha256").update(worker);
 const assets = files.map(file => {

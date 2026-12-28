@@ -10,7 +10,9 @@ Subtract net spending for the day, then cap the available amount at the actual b
 
 ## Data continuity
 
-Plan updates apply to the current month and later months. Earlier months retain their previous settings. Settings and entries stay in the original device storage, using `expense_macros_budget_config`, `expense_macros_transactions` and `expense_macros_history_v3`. The sample runs in memory. The web app checks for stale data before saving, keeps its original pre-migration snapshot, and attempts rollback on write errors. The native app uses AsyncStorage. There is no bank connection or ledger sync.
+Plan updates apply to the current month and later months. Earlier months retain their previous settings. Guest budgets use `expense_macros_budget_config`, `expense_macros_transactions` and `expense_macros_history_v3` in browser storage or native AsyncStorage. The sample runs in memory. The browser checks for stale local data before saving and attempts rollback on write errors.
+
+Verified accounts use a separate [Firebase ledger](FIREBASE-SETUP.md). Online saves merge unrelated edits and reject conflicting changes to the same entry or monthly plan. Copying a device budget into an empty account leaves the original guest budget intact. There is no bank connection.
 
 The core engine is in `lib/budget.ts`. Both targets use `web/ledger.ts` for calculations, reconciliation, validation and plan history. The native application starts at `app/index.tsx`. The web view starts at `web/App.tsx` and uses in-page browser history for tabs and sheets.
 

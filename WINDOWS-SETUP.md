@@ -12,7 +12,9 @@ The launcher uses an existing Node 24.24.0 with npm or downloads the official x6
 
 ## Keep your data safe
 
-The ZIP contains project files. The ledger stays on the iPhone. Before switching servers, save a private copy using **Plan → Data & history → Share backup** if available. Keep that backup outside the source folder. If the PC project opens with sample data, leave the existing app installed and check which project you opened. Reopen the original Mac session if needed. Review the import preview carefully. A full restore requires an empty ledger. An existing ledger merges entries and keeps its plan. Avoid clearing storage or reinstalling Expo Go.
+The ZIP contains project files. A guest budget stays in the installation that created it. A verified account syncs through Firebase when configured. Before switching installations, save a private copy using **Plan → Data & history → Share backup** if available. Keep that backup outside the source folder. If the app opens with sample data, check your sign-in and which project you opened. Avoid clearing storage or reinstalling Expo Go.
+
+To share a budget between your iPhone and the browser, follow [Firebase setup](FIREBASE-SETUP.md). Copy your guest budget into an empty account or review a JSON backup. A full restore requires an empty ledger. Importing into an existing ledger preserves its plan.
 
 ## If you get stuck
 
