@@ -1,0 +1,64 @@
+.app .card.dailySpending {
+  display: grid;
+  gap: 17px;
+  padding: 18px 16px;
+  color: var(--muted);
+  font-size: 0.9375rem;
+  line-height: 1.2;
+}
+.dailySpending .dailyCaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.app .dailySpending h2 {
+  color: var(--fg);
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1.17;
+  letter-spacing: -0.025em;
+}
+.dailySpending .dailyWeek {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  position: relative;
+}
+.app .dailyWeek button {
+  position: relative;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.app .dailyWeek button[aria-pressed="true"] {
+  font-weight: 700;
+  color: var(--accent);
+}
+.dailySpending .dailyBars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  width: 54%;
+  height: 90px;
+}
+.dailyBars > span {
+  flex: 1;
+  min-height: 3px;
+  border-radius: 6px;
+}
+.dailySpending .dailyGuide {
+  position: absolute;
+  inset-inline: 0;
+  border-top: 1px solid var(--faint);
+  pointer-events: none;
+}
+.dailyTarget::before {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  width: 16px;
+  border-top: 1px solid var(--faint);
+  margin-right: 6px;
+}

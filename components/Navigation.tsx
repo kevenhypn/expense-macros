@@ -119,15 +119,18 @@ export function Navigation({ pages, active, select, notice, reset, add }: {
   </SafeAreaView>;
 }
 
-export function Sheet({ close, children, busy = false }: { close: () => void; children: ReactNode; busy?: boolean }) {
-  const { c, reduceMotion } = useTheme();
+export function Sheet({ close, children, busy = false, title }: { close: () => void; children: ReactNode; busy?: boolean; title?: string }) {
+  const { c, s, reduceMotion } = useTheme();
   const inset = useSafeAreaInsets();
   return <Modal visible presentationStyle="pageSheet" allowSwipeDismissal={!busy}
     onRequestClose={close} animationType={reduceMotion ? "none" : "slide"}>
     <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1, backgroundColor: c.bg, paddingTop: ios ? 8 : inset.top }}>
       {ios && <View style={{ height: 5, borderRadius: 3, backgroundColor: c.faint, opacity: 0.5, width: 38, alignSelf: "center" }} />}
-      <IconButton label="Close" onPress={close} disabled={busy}
-        style={{ backgroundColor: c.surface, alignSelf: "flex-end", marginRight: 16, marginVertical: 8 }}><X color={c.ink} size={20} /></IconButton>
+      <View style={[s.row, { gap: 8, justifyContent: "flex-end", paddingHorizontal: 16, paddingVertical: 8 }]}>
+        {!!title && <Txt style={[s.title, { flex: 1 }]}>{title}</Txt>}
+        <IconButton label="Close" onPress={close} disabled={busy}
+          style={{ backgroundColor: c.surface }}><X color={c.ink} size={20} /></IconButton>
+      </View>
       <ScrollView keyboardDismissMode={ios ? "interactive" : "on-drag"} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
         contentContainerStyle={{ width: "100%", maxWidth: 600, alignSelf: "center", paddingHorizontal: 16, paddingTop: 8, paddingBottom: inset.bottom + 24, gap: 16 }}>
         {children}

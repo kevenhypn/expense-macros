@@ -1,54 +1,60 @@
 import { Current } from "../components/Current";
 import { useRef, useEffect, useState } from "react";
 import {
-  CalendarDays,
   ChevronLeft,
   ChevronRight,
   Plus,
-  Wallet,
   Download,
   Upload,
   LockKeyhole,
   X,
-  ReceiptText,
   House,
   Search,
-  Settings2,
   Check,
-  History,
-  ChevronDown,
-  SlidersHorizontal,
   LoaderCircle,
+  List,
+  Clipboard,
 } from "lucide-react-native";
 import { GlassTabBar } from "../components/GlassTabBar";
-import { dateLabel, moveMonth, moveDay, isoDate, expenseCategories, money, planTotals } from "../lib/budget";
+import { dateLabel, moveMonth, moveDay, isoDate, money, isIncome, affectsBudget } from "../lib/budget";
 import { sampleData } from "../lib/demo";
 import { useAccount, type Account } from "../lib/useAccount";
 import { hasLedger } from "../lib/syncLedger";
 import { AccountPanel } from "./AccountPanel";
+import { PhoneHeader, PhoneMonth } from "./Phone";
+import { DailySpending } from "./DailySpending";
+import { SpendingCalendar } from "./SpendingCalendar";
 import type { Transaction } from "../types";
-import { Balance, Chart, Rows, Summary, Breakdown, Line, short, long, label, tone } from "./Dashboard";
+import { Balance, Rows, Summary, Breakdown, Line, BudgetLines, MonthBalance, short, long } from "./Dashboard";
 import { Entry, PlanEditor, Importer, Sheet, draftKey } from "./Forms";
 import { type Ledger, metrics, month, kind, changePlan, read, write, planAt } from "./ledger";
 import "./theme.css";
+import "./phone.css";
 
 const tabs = [
   { name: "Today", icon: House },
-  { name: "Activity", icon: ReceiptText },
-  { name: "Plan", icon: Wallet },
+  { name: "Activity", icon: List },
+  { name: "Plan", icon: Clipboard },
+] as const;
+const activityFilters = [
+  ["All", "All"], ["Purchase", "Expenses"], ["Income", "Income"], ["Refund", "Refunds"],
+  ["Reimbursement", "Reimbursements"], ["Loan", "Loans"], ["Transfer", "Transfers"],
+  ["Excluded", "Excluded"], ["Pending", "Pending"],
 ] as const;
 type Tab = (typeof tabs)[number]["name"];
-type Dialog = "log" | "plan" | "history" | "data" | "import" | "details" | "day" | "start";
+type Dialog = "log" | "plan" | "history" | "data" | "import" | "details" | "day" | "income" | "bill" | "calendar";
 type Notice = { message: string; undo?: { before: Ledger; after: Ledger } };
 const names = {
   log: "New transaction",
   plan: "Monthly plan",
   history: "Monthly history",
-  data: "Settings",
+  data: "Profile & settings",
+  calendar: "Daily spending",
   import: "Import",
   details: "Your allowance",
   day: "Daily activity",
-  start: "Expense Macros",
+  income: "Add income",
+  bill: "Record payment",
 };
 const sortRows = (rows: Transaction[]) => [...rows].sort((a, b) => b.date.localeCompare(a.date));
 
@@ -64,6 +70,25 @@ function download(data: unknown, name: string) {
 }
 export default function App() {
   const cloud = useAccount();
+  useEffect(() => {
+    if (!("standalone" in navigator && navigator.standalone)) return;
+    // Older Home Screen icons can retain the translucent status bar. WebKit
+    // then leaves a strip exactly one status bar tall below the viewport.
+    const root = document.documentElement;
+    const updateDock = () => {
+      const top = parseFloat(getComputedStyle(root).getPropertyValue("--ios-safe-top"));
+      const missing = window.screen.height - window.innerHeight;
+      root.toggleAttribute("data-ios-bottom-gap", top > 0 && Math.abs(missing - top) < 2);
+    };
+    updateDock();
+    window.addEventListener("resize", updateDock);
+    window.addEventListener("pageshow", updateDock);
+    return () => {
+      window.removeEventListener("resize", updateDock);
+      window.removeEventListener("pageshow", updateDock);
+      root.removeAttribute("data-ios-bottom-gap");
+    };
+  }, []);
   if (cloud.user && !cloud.uid) return <div key={cloud.user.uid} className="app"><main className="stack">
     <h1>Verify your email</h1>
     <AccountPanel account={cloud} />
@@ -82,8 +107,10 @@ function BudgetApp({ cloud }: { cloud: Account }) {
   const [edit, setEdit] = useState<Transaction>();
   const [editBase, setEditBase] = useState<Ledger>();
   const [preview, setPreview] = useState<Ledger>();
-  const [draft, setDraft] = useState(""),
+  const [drafts, setDrafts] = useState<Record<string, string>>({}),
     [error, setError] = useState("");
+  const draft = drafts[month(date)] || "";
+  const [payment, setPayment] = useState<{id: string; name: string; remaining: number}>();
   const [notice, notify] = useState<Notice>();
   const [filter, setFilter] = useState("All"),
     [search, setSearch] = useState("");
@@ -151,7 +178,13 @@ function BudgetApp({ cloud }: { cloud: Account }) {
       setToday(day);
       setDate(day);
       setStorage(current);
-      setDraft(localStorage.getItem(storageDraftKey) || "");
+      const saved = localStorage.getItem(storageDraftKey);
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          setDrafts(parsed.months ?? { [month(day)]: saved });
+        } catch { /* A damaged draft does not affect the ledger. */ }
+      }
       if (!cloud.uid && !hasLedger(current.data))
         setPreview({ ...sampleData(day), history: {} });
     } catch {
@@ -163,7 +196,7 @@ function BudgetApp({ cloud }: { cloud: Account }) {
       const now = isoDate();
       if (today !== now) {
         setToday(now);
-        setDate((d) => (d === today || d > now ? now : d));
+        setDate((d) => (d === today || (d > now && tabRef.current !== "Plan") ? now : d));
       }
     };
     const timer = setInterval(tick, 30000);
@@ -208,19 +241,19 @@ function BudgetApp({ cloud }: { cloud: Account }) {
     );
   const real = personal;
   const data = preview || real;
-  const p = data.config || {
-    monthlyIncome: 0,
-    startDate: today,
-    bills: [],
-    savingsGoal: { mode: "fixed" as const, amount: 0 },
-  };
-  const stats = metrics({ ...data, config: p }, date);
+  const p = planAt(data, date);
+  const stats = metrics(data, date);
   const isToday = today === date;
   const rows = sortRows(stats.entries);
   const lastDay = (d: string) => (month(d) === month(today) ? today : moveDay(moveMonth(d, 1), -1));
+  const planDate = lastDay(date);
+  const monthly = metrics(data, planDate);
+  const future = month(date) > month(today);
+  const incomeRows = rows.filter(isIncome);
   const filtered = rows.filter(
     (x) =>
-      (filter === "All" || filter === kind(x) || filter === x.category || (filter === "Pending" && x.pending)) &&
+      (filter === "All" || (filter === "Pending" ? x.pending : filter === "Excluded" ? !affectsBudget(x)
+        : !x.pending && (filter === "Income" ? isIncome(x) : filter === kind(x) || filter === x.category))) &&
       [x.note, x.account, x.date, x.category, kind(x), money(Math.abs(x.amount))]
         .join(" ")
         .toLowerCase()
@@ -261,7 +294,7 @@ function BudgetApp({ cloud }: { cloud: Account }) {
   function open(x?: Transaction) {
     show("log", x);
   }
-  function jump(t: Tab, d = today) {
+  function jump(t: Tab, d = t === "Plan" ? date : today) {
     const changed = t !== tabRef.current;
     tabRef.current = t;
     if (modal) close(true);
@@ -280,7 +313,7 @@ function BudgetApp({ cloud }: { cloud: Account }) {
     if (saving.current) return false;
     saving.current = true;
     try {
-      let change = { before: data, after: next };
+      let change = { before: realSave ? real : data, after: next };
       if (cloud.uid) {
         setSyncing(true);
         change = await cloud.save(base, next, copy);
@@ -303,34 +336,36 @@ function BudgetApp({ cloud }: { cloud: Account }) {
     }
   }
   function updateDraft(s: string) {
-    setDraft(s);
+    const next = { ...drafts };
+    if (s) next[month(date)] = s;
+    else delete next[month(date)];
+    setDrafts(next);
     try {
-      if (s) localStorage.setItem(storageDraftKey, s);
+      if (Object.keys(next).length) localStorage.setItem(storageDraftKey, JSON.stringify({ months: next }));
       else localStorage.removeItem(storageDraftKey);
     } catch {
       setError("Draft could not be stored. Keep the editor open.");
     }
   }
   function changeDate(d: string) {
-    if (d <= today && d >= "1900-01-01") {
+    if ((d <= today || tab === "Plan") && d >= "1900-01-01") {
       setDate(d);
       setPage(1);
     }
   }
-  const plan = planTotals(p);
+  const plan = monthly.plan;
+  const editorLedger = editBase ?? real;
   const add = () => open();
   const prefs = () => show("data");
   const setup = () => show("plan");
   const history = () => show("history");
   const go = (d = date) => jump("Activity", d);
-  const numBills = p.bills.length;
-  // Complete the last visible day so the group subtotal never excludes hidden rows.
-  let limit = page * 40;
-  while (limit < filtered.length && filtered[limit].date === filtered[limit - 1].date) limit++;
+  const limit = page * 40;
   const gotoSection = (id: string) =>
     requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start" }));
   const listProps = { today, edit: open };
   const daily = rows.filter((t) => t.date === date);
+  const recent = isToday ? sortRows(data.transactions.filter(t => !t.isSystem && t.date <= today)).slice(0, 5) : daily;
   const planSummary = (
     <section className="card">
       <div className="row">
@@ -339,188 +374,50 @@ function BudgetApp({ cloud }: { cloud: Account }) {
           {draft ? "Resume draft" : preview ? "Create plan" : "Edit plan"}
         </button>
       </div>
-      <Line text="Take-home pay" value={plan.income} />
-      <Line text={"Bills (" + numBills + ")"} value={-plan.bills} />
-      <Line
-        text={"Savings" + (p.savingsGoal.mode === "percent" ? " · " + p.savingsGoal.percent + "%" : "")}
-        value={-plan.savings}
-      />
-      {!!plan.income && <Line text="Flexible budget" value={plan.flex} color={plan.flex < 0 ? "red" : "green"} />}
-      <p>
-        {!plan.income
-          ? "Income is unset. Bills and purchases are tracked separately."
-          : p.rolloverUnspent
-            ? "Adaptive allowance spreads the remaining balance across the days left."
-            : "Fixed allowance divides your flexible budget by the days in the month."}
-      </p>
+      <BudgetLines stats={monthly} />
+      <p>{monthly.incomeMode === "received"
+        ? "Your budget changes when you add, edit or delete posted income."
+        : !p.incomeMode
+          ? "This earlier plan uses the higher of expected and received income. Edit the plan to choose a fixed amount or use posted income."
+          : "Your spending budget stays fixed. Paychecks count toward the expected amount."}</p>
     </section>
   );
   const logButton = (
     <button className="primary log" aria-label="Log a transaction" onClick={add}>
       <Plus size={22} strokeWidth={2.2} />
-      <span>Log purchase</span>
+      <span>Log entry</span>
     </button>
   );
   return (
     <div className="app" ref={scroller} data-appearance={appearance} data-opaque={opaque} data-screen={tab}>
-      <header>
-        <div className="row headerInner">
-          <button className="brand" onClick={() => jump("Today")}>
-            <span className="mark">
-              <i />
-              <i />
-              <i />
-            </span>
-            Expense Macros
-          </button>
-          <nav aria-label="Main navigation">
-            {tabs.map(({ name, icon: Icon }) => (
-              <button key={name} aria-current={name === tab ? "page" : undefined} onClick={() => jump(name)}>
-                <Icon size={19} />
-                {name}
-              </button>
-            ))}
-          </nav>
-          <div className="inline">
-            {logButton}
-            <button className="icon settings" aria-label="Data and settings" onClick={prefs}>
-              <Settings2 size={21} />
-            </button>
-          </div>
-        </div>
-      </header>
       <main>
-        <div className="row heading">
-          <div className="title">
-            <h1>{tab === "Today" ? label(date, today) : tab}</h1>
-            {tab === "Plan" ? (
-              <button className="link" onClick={history}>
-                <History size={17} />
-                History
-              </button>
-            ) : (
-              <div className="dateNav">
-                <button
-                  className="icon"
-                  aria-label="Previous"
-                  disabled={tab === "Today" ? date <= "1900-01-01" : month(date) <= "1900-01"}
-                  onClick={() => changeDate(tab === "Today" ? moveDay(date, -1) : lastDay(moveMonth(date, -1)))}
-                >
-                  <ChevronLeft size={19} />
-                </button>
-                {tab === "Today" ? (
-                  <label className="dateControl">
-                    <CalendarDays size={17} />
-                    {dateLabel(date, { weekday: "short", month: "short", day: "numeric" })}
-                    <ChevronDown size={14} />
-                    <input
-                      type="date"
-                      aria-label="Select date"
-                      min="1900-01-01"
-                      max={today}
-                      value={date}
-                      onClick={(e) => {
-                        try {
-                          e.currentTarget.showPicker?.();
-                        } catch {}
-                      }}
-                      onChange={(e) => changeDate(e.target.value)}
-                    />
-                  </label>
-                ) : (
-                  <button className="dateControl" onClick={history}>
-                    <CalendarDays size={17} />
-                    {long(date)}
-                    <ChevronDown size={14} />
-                  </button>
-                )}
-                <button
-                  className="icon"
-                  aria-label="Next"
-                  disabled={tab === "Today" ? isToday : month(date) === month(today)}
-                  onClick={() => changeDate(tab === "Today" ? moveDay(date, 1) : lastDay(moveMonth(date, 1)))}
-                >
-                  <ChevronRight size={19} />
-                </button>
-              </div>
-            )}
-          </div>
-          <div className="inline tools">
-            {(preview || draft) && (
-              <button className="preview" onClick={setup} aria-label={draft ? "Resume draft" : "Set up my plan"}>
-                <span>{preview ? "Sample budget" : "Plan draft"}</span>
-                <b>{draft ? "Resume draft" : "Set up my plan"}</b>
-              </button>
-            )}
-            <button className="icon settings" aria-label="Data and settings" onClick={prefs}>
-              <Settings2 size={21} />
-            </button>
-          </div>
-        </div>
+        <PhoneHeader tab={tab} date={date} today={today} user={cloud.user} sample={!!preview}
+          draft={!!draft} setup={setup} settings={prefs} history={history}
+          changeDate={d => changeDate(tab === "Today" ? d : lastDay(d))} />
         {tab === "Today" && (
           <div className="grid">
             <div className="stack">
-              <Balance
-                stats={stats}
-                date={date}
-                today={today}
-                go={() => {
-                  go();
-                  gotoSection("monthlyTotals");
-                }}
-                info={() => show("details")}
-                setup={setup}
-              />
-              <Chart
-                data={{ ...data, config: p }}
-                date={date}
-                today={today}
-                select={(d) => {
-                  setDate(d);
-                  show("day");
-                }}
-              />
-            </div>
-            <div className="stack">
+              <Balance stats={stats} date={date} today={today} info={() => show("details")} setup={setup} />
+              <PhoneMonth stats={monthly} date={date} open={() => go()} />
+              <DailySpending data={data} date={date} today={today} select={changeDate} />
               <section className="card recent">
                 <div className="row">
                   <h2>{isToday ? "Recent activity" : "Daily activity"}</h2>
                   <button className="link" onClick={() => go()}>
                     See all
-                    <ChevronRight size={15} />
                   </button>
                 </div>
-                <Rows items={isToday ? rows.slice(0, 5) : daily} {...listProps} add={add} />
-              </section>
-              <section className="card mini">
-                <div className="row">
-                  <h2>Monthly plan</h2>
-                  <button className="link" onClick={() => jump("Plan")}>
-                    View plan
-                    <ChevronRight size={15} />
-                  </button>
-                </div>
-                <div className="miniGrid">
-                  {[
-                    ["Income", plan.income],
-                    ["Bills", plan.bills],
-                    ["Savings", plan.savings],
-                  ].map(([key, v]) => (
-                    <div key={key}>
-                      <small>{key}</small>
-                      <b>{!v && key === "Income" ? "Unset" : money(+v)}</b>
-                    </div>
-                  ))}
-                </div>
+                <Rows items={recent} {...listProps} add={add} />
               </section>
             </div>
           </div>
         )}
         {tab === "Activity" && (
           <div className="grid activity">
+            <PhoneMonth stats={monthly} date={date} open={() => show("calendar")} />
             <div className="stack" id="monthlyTotals">
               <Summary
-                stats={metrics({ ...data, config: p }, lastDay(date))}
+                stats={monthly}
                 current={month(date) === month(today)}
               />
               <Breakdown
@@ -537,7 +434,6 @@ function BudgetApp({ cloud }: { cloud: Account }) {
               <div className="row">
                 <h2>Transactions</h2>
                 <button className="link" onClick={() => show("import")}>
-                  <Upload size={16} />
                   Import
                 </button>
               </div>
@@ -558,46 +454,18 @@ function BudgetApp({ cloud }: { cloud: Account }) {
                     }}
                   />
                 </label>
-                <label className={"filter " + (filter !== "All" ? "selected" : "")}>
-                  <SlidersHorizontal size={19} />
-                  <select
-                    aria-label="Filter transactions"
-                    value={filter}
-                    onChange={(e) => {
-                      setFilter(e.target.value);
-                      setPage(1);
-                    }}
-                  >
-                    {["All", "Purchase", "Refund", "Income", "Pending", ...expenseCategories].map((k) => (
-                      <option key={k} value={k}>
-                        {k}
-                      </option>
-                    ))}
-                  </select>
-                </label>
               </div>
-              <div className="row">
-                <small aria-live="polite">
-                  {filtered.length} {filtered.length === 1 ? "entry" : "entries"}
-                </small>
-                {filter === "All" && (
-                  <button className="link viewTotals" onClick={() => gotoSection("monthlyTotals")}>
-                    Monthly totals
-                  </button>
-                )}
-                {filter !== "All" && (
-                  <button
-                    className="link"
-                    onClick={() => {
-                      setFilter("All");
-                      setPage(1);
-                    }}
-                  >
-                    {filter} <X size={16} />
-                  </button>
-                )}
+              <div className="phoneFilters" role="group" aria-label="Filter transactions">
+                {activityFilters.map(([key, name]) => <button key={key} aria-pressed={filter === key}
+                  onClick={() => { setFilter(key); setPage(1); }}>{name}</button>)}
               </div>
-              <Rows grouped items={filtered.slice(0, limit)} {...listProps} add={rows.length ? undefined : add} />
+              {!activityFilters.some(([key]) => key === filter) && <div className="row">
+                <small aria-live="polite">{filtered.length} {filtered.length === 1 ? "entry" : "entries"}</small>
+                <button className="link" onClick={() => { setFilter("All"); setPage(1); }}>
+                  {filter} <X size={16} />
+                </button>
+              </div>}
+              <Rows items={filtered.slice(0, limit)} {...listProps} add={rows.length ? undefined : add} />
               {filtered.length > limit && (
                 <button className="secondary" onClick={() => setPage(page + 1)}>
                   Show more
@@ -609,19 +477,47 @@ function BudgetApp({ cloud }: { cloud: Account }) {
         {tab === "Plan" && (
           <div className="grid">
             <div className="stack">
-              {!!plan.income && (
-                <section className="balance planBudget">
-                  <div className="silk">
-                    <Current />
-                  </div>
-                  <h2>Monthly spending budget</h2>
-                  <div className="amount huge">{money(plan.flex)}</div>
-                  <span>
-                    {plan.flex >= 0 ? "After bills and savings" : "Bills and savings exceed take-home pay"}
-                  </span>
-                </section>
-              )}
+              <section className="balance planBudget">
+                <div className="silk"><Current /></div>
+                <h2>{monthly.monthBudget < 0 ? "Shortfall before spending" : "Monthly spending budget"}</h2>
+                <div className="amount huge">{money(Math.abs(monthly.monthBudget))}</div>
+                <span>{monthly.incomeMode === "expected" && monthly.budgetIncome === plan.income
+                  ? "Expected income" : "Income received"} minus bills and savings</span>
+                <div className="row"><span>Income received</span><b>{money(monthly.received)}</b></div>
+                <div className="row">
+                  <span>{monthly.monthLeft < 0 ? monthly.monthBudget < 0 ? "Total shortfall" : "Over budget" : "Left after spending"}</span>
+                  <b>{money(Math.abs(monthly.monthLeft))}</b>
+                </div>
+              </section>
+              <button className="primary" onClick={setup}>
+                {draft ? "Resume draft" : preview ? "Set up my plan" : "Edit monthly plan"}
+              </button>
+              <section className="card incomeCard">
+                <div className="row"><h2>Income</h2>
+                  {!future && <button className="link" onClick={() => show("income")}>Add income</button>}
+                </div>
+                {incomeRows.length ? <Rows items={incomeRows} {...listProps} /> :
+                  <p>{future ? "Record payments when you receive them." : "Add a paycheck or other income as it arrives."}</p>}
+              </section>
+            </div>
+            <div className="stack">
               {planSummary}
+              <section className="card">
+                <div className="row">
+                  <h2>Recurring bills</h2>
+                  <button className="link" onClick={setup}>{preview ? "Set up" : "Edit bills"}</button>
+                </div>
+                {monthly.billStatus.map(b => (
+                  <div className="row billStatus" key={b.id}>
+                    <div><b>{b.name}</b><small>{money(b.paid)} paid · {b.overpaid ? money(b.overpaid) + " over" : money(b.remaining) + " left"}</small></div>
+                    {!future && !preview && b.remaining > 0 ?
+                      <button className="link" aria-label={`Record ${b.name} payment`} onClick={() => { setPayment(b); show("bill"); }}>Record payment</button>
+                      : <b>{money(b.amount)}</b>}
+                  </div>
+                ))}
+                <Line text="Total reserved" value={plan.bills} />
+                <p>Match payments under Purchase → Bills. Only amounts above the reserve count as spending.</p>
+              </section>
               <section className="card stack">
                 <h2>Manage data</h2>
                 <button className="secondary" onClick={prefs}>
@@ -631,19 +527,6 @@ function BudgetApp({ cloud }: { cloud: Account }) {
                 <small>{cloud.uid ? cloud.online ? "Synced to your account." : "Waiting for cloud connection." : "Saved on this device."}</small>
               </section>
             </div>
-            <section className="card">
-              <div className="row">
-                <h2>Recurring bills</h2>
-                <button className="link" onClick={setup}>
-                  {preview ? "Set up" : "Edit"}
-                </button>
-              </div>
-              <p>Reserved once each month. Only log additional bills as transactions.</p>
-              {p.bills.map((b) => (
-                <Line key={b.id} text={b.name} value={b.amount} />
-              ))}
-              <Line text="Total reserved" value={plan.bills} />
-            </section>
           </div>
         )}
         {error && !modal && (
@@ -653,7 +536,10 @@ function BudgetApp({ cloud }: { cloud: Account }) {
         )}
       </main>
       <footer>
-        <GlassTabBar tabs={tabs} active={tab} height={66} bottom={0} onSelect={(t) => jump(t)} />
+        <GlassTabBar tabs={tabs} active={tab} height={62} bottom={0} onSelect={t => {
+          if (t === tab) scroller.current?.scrollTo(0, 0);
+          else jump(t);
+        }} />
         {logButton}
       </footer>
       {notice && (
@@ -682,19 +568,24 @@ function BudgetApp({ cloud }: { cloud: Account }) {
           back={(window.history.state?.emDepth || 0) > 1}
         >
           {syncing && <small role="status">Saving to your account…</small>}
-          {modal === "log" && (
+          {modal === "calendar" && <SpendingCalendar data={data} date={date} today={today} />}
+          {(modal === "log" || modal === "income" || modal === "bill") && (
             <Entry
               sample={!!preview}
-              data={{ ...data, config: p }}
+              data={editBase ?? data}
+              personal={editorLedger}
+              startIncome={modal === "income"}
+              payment={modal === "bill" ? payment : undefined}
               entry={edit}
-              date={tab === "Activity" && month(date) === month(today) ? today : date}
+              date={future || (tab !== "Today" && month(date) === month(today)) ? today : date}
               today={today}
               save={async (x) => {
-                const base = editBase ?? data;
+                const personalEntry = !edit && (isIncome(x) || modal === "income");
+                const base = personalEntry ? editorLedger : editBase ?? data;
                 const transactions = edit
                   ? base.transactions.map((t) => (t.id === x.id ? x : t))
                   : [x, ...base.transactions];
-                if (await save({ ...base, transactions }, edit ? "Changes saved" : kind(x) + " added", true, false, base)) {
+                if (await save({ ...base, transactions }, edit ? "Changes saved" : kind(x) + " added", true, personalEntry, base)) {
                   setDate(x.date);
                   setSearch("");
                   setFilter("All");
@@ -710,13 +601,14 @@ function BudgetApp({ cloud }: { cloud: Account }) {
             <PlanEditor
               draft={draft}
               update={updateDraft}
-              plan={(editBase ?? real).config}
-              today={today}
+              data={editorLedger}
+              plan={editorLedger.config || Object.keys(editorLedger.history).length ? planAt(editorLedger, planDate) : null}
+              today={planDate}
               save={async (next) => {
                 const base = editBase ?? real;
-                if (await save(changePlan(base, next, today), "Plan saved", false, true, base)) {
+                if (await save(changePlan(base, next, planDate), "Plan saved", false, true, base)) {
                   updateDraft("");
-                  jump(real.config ? "Plan" : "Today");
+                  jump(tab === "Plan" || real.config || future ? "Plan" : "Today", planDate);
                 }
               }}
             />
@@ -732,31 +624,34 @@ function BudgetApp({ cloud }: { cloud: Account }) {
               </button>
             </>
           )}
-          {modal === "details" && !stats.plan.income && (
+          {modal === "details" && !monthly.hasBudget && (
             <>
               <p>
-                Enter your monthly take-home pay to calculate your allowance after bills and savings. You can keep
-                logging purchases without a target.
+                Choose an expected amount or record income to start budgeting after bills and savings.
               </p>
               <button className="primary" onClick={setup}>
                 Open monthly plan
               </button>
             </>
           )}
-          {modal === "details" && !!stats.plan.income && (
+          {modal === "details" && monthly.hasBudget && (
             <>
-              <Line text="Flexible budget" value={stats.plan.flex} />
-              <Line text="Extra income" value={stats.earned} />
-              <Line text="Net monthly spend" value={stats.monthSpent} />
-              <Line text="Monthly balance" value={stats.monthLeft} />
+              <h3>{long(date)}</h3>
+              <BudgetLines stats={monthly} />
+              <Line text="Net spending" value={monthly.monthSpent} />
+              <MonthBalance stats={monthly} />
               <p>
-                {planAt({ ...data, config: p }, date).rolloverUnspent
-                  ? "The adaptive target spreads the balance before today’s purchases across the remaining days, including today."
-                  : "The fixed target divides your flexible budget and extra income to date across the month."}{" "}
-                The amount available is capped at the balance as of that day. Pending entries are excluded.
+                {p.rolloverUnspent
+                  ? "Your daily target divides the money left at the start of the day by the days remaining, including that day."
+                  : "Your daily target divides your spending budget by the number of days in the month."}{" "}
+                {stats.remaining < 0
+                  ? "No money is available while the month is over budget."
+                  : "The amount available cannot exceed the remaining balance."} Pending entries are excluded.
               </p>
-              <Line text="Day target" value={stats.daily} />
-              <Line text="Net daily spend" value={stats.daySpent} />
+              <h3>{isToday ? "Today" : short(date)}</h3>
+              <Line text="Daily target" value={stats.daily} />
+              <Line text="Net spending for the day" value={stats.daySpent} />
+              {stats.dayOver > 0 && <Line text="Over daily target" value={stats.dayOver} color="red" />}
               <Line text="Available" value={stats.available} />
               <button className="secondary" onClick={() => show("day")}>
                 Review day
@@ -778,23 +673,25 @@ function BudgetApp({ cloud }: { cloud: Account }) {
                 <button
                   className="icon"
                   aria-label="Next year"
-                  disabled={year >= Number(today.slice(0, 4))}
+                  disabled={year >= (tab === "Plan" ? 9998 : Number(today.slice(0, 4)))}
                   onClick={() => setYear(year + 1)}
                 >
                   <ChevronRight />
                 </button>
               </div>
               {Array.from({ length: 12 }, (_, i) => year + "-" + String(12 - i).padStart(2, "0") + "-01")
-                .filter((d) => d <= today)
+                .filter((d) => tab === "Plan" || d <= today)
                 .map((d) => {
-                  const s = metrics({ ...data, config: p }, d);
+                  const s = metrics(data, lastDay(d));
                   return (
-                    <button key={d} className="entry" onClick={() => go(lastDay(d))}>
+                    <button key={d} className="entry" aria-label={tab === "Plan" ? long(d) : undefined}
+                      aria-current={month(d) === month(date) ? "date" : undefined}
+                      onClick={() => tab === "Plan" ? jump("Plan", lastDay(d)) : go(lastDay(d))}>
                       <span className="entryName">
                         {dateLabel(d, { month: "long" })}
                         <small>{s.entries.length} entries</small>
                       </span>
-                      <b>{money(s.monthSpent)} net</b>
+                      <b>{tab === "Plan" ? money(Math.abs(s.monthBudget)) + (s.monthBudget < 0 ? " shortfall" : " budget") : money(s.monthSpent) + " net"}</b>
                       <ChevronRight size={16} />
                     </button>
                   );

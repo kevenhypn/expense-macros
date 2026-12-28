@@ -1,0 +1,309 @@
+.app .avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 1.1rem;
+  overflow: hidden;
+}
+.avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.app .profileIdentity {
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.app .profileIdentity .avatar {
+  width: 54px;
+  height: 54px;
+  font-size: 1.35rem;
+}
+.app .phoneHeader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px 0 16px;
+}
+.phoneTitle h1 {
+  flex: 1;
+  min-width: 0;
+  font-size: clamp(1.85rem, 9.6vw, 2.25rem);
+  font-weight: 700;
+  letter-spacing: -0.0375em;
+  white-space: nowrap;
+}
+.app .phoneTitle .dateControl {
+  padding: 0 14px;
+  border-radius: 24px;
+  background: var(--card);
+  font-size: .9375rem;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.phoneTitle .dateControl svg:first-child { color: var(--accent); }
+.phoneTitle .dateControl svg:last-of-type { color: var(--muted); }
+.phoneTitle .dateControl[data-compact="true"] { padding: 0 10px; gap: 4px; }
+.dateControl[data-compact="true"] :is(.dateFull, svg:first-child),
+.dateControl[data-compact="false"] .dateShort { display: none; }
+.app .phoneHeader .preview {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  background: var(--soft);
+  border-radius: 17px;
+  padding: 0 14px;
+  gap: 0 6px;
+  font-size: .875rem;
+  font-weight: 500;
+}
+.phoneHeader .preview b {
+  min-height: 44px;
+  font-size: .9375rem;
+  font-weight: 600;
+  gap: 3px;
+}
+.app .monthSelector {
+  padding: 4px;
+  background: var(--card);
+  border-radius: var(--radius);
+  margin-top: 4px;
+  flex-wrap: nowrap;
+}
+.monthSelector .icon { color: var(--accent); }
+.app .monthSelector .monthLabel { min-height: 44px; flex: 1; font-weight: 600; }
+
+/* The allowance uses the same Current illustration and spacing as iOS. */
+.app .balance {
+  padding: 15px 20px 22px;
+  box-shadow: none;
+  container-type: inline-size;
+}
+.app .balance .silk::after { display: none; }
+.app .heroLabel {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -.016em;
+  gap: 7px;
+}
+.app .balance .amount {
+  font-size: min(3.75rem, 21cqw);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -.04em;
+}
+.app .balance .amount.large { font-size: min(3.75rem, 17cqw); }
+.app .balance .amount.huge { font-size: min(3rem, 13cqw); }
+.app .balance .meter {
+  height: 7px;
+  margin: 24px 0 12px;
+  background: #ffffff4a;
+}
+.app .balance .exceeded div { background: #ffcdad; }
+.app .caption, .app .caption b {
+  font-size: .9375rem;
+  line-height: 1.3333;
+  font-weight: 500;
+  color: white;
+}
+.app .phoneMonth {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  text-align: left;
+  padding: 17px 16px;
+  gap: 12px;
+  width: 100%;
+  line-height: 1.2;
+}
+.monthText {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+.app .monthText strong {
+  font-size: min(1.6875rem, 12.5cqw);
+  font-weight: 700;
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.18;
+}
+.app .monthText small {
+  font-size: .9375rem;
+  font-weight: 400;
+  line-height: 1.2;
+}
+.app .monthGraphic { gap: 5px; color: var(--faint); }
+.monthRing {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  display: grid;
+  align-content: center;
+  text-align: center;
+  justify-items: center;
+}
+.monthRing svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.app .monthRing b {
+  max-width: 62px;
+  font-size: 1.125rem;
+  font-weight: 700;
+  letter-spacing: -.025em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.app .monthRing small { font-size: .75rem; line-height: 1.2; }
+
+.app .card.recent, .app .card#entries, .app .card.incomeCard {
+  background: none;
+  padding: 0;
+  box-shadow: none;
+}
+.app :is(.recent, #entries, .incomeCard) > .row:first-child {
+  margin: 0 0 8px;
+  min-height: 44px;
+}
+.app :is(.recent, #entries, .incomeCard) h2 {
+  font-weight: 700;
+  font-size: 1.375rem;
+  letter-spacing: -.03em;
+}
+.app .recent .link { font-weight: 600; font-size: 1rem; }
+.app :is(.recent, #entries, .incomeCard) :is(.rows, .empty) {
+  border-radius: var(--radius);
+  background: var(--card);
+  padding-inline: 16px;
+}
+.app .rows .entry {
+  min-height: 72px;
+  padding: 12px 0;
+  gap: 12px;
+  line-height: 1.2;
+}
+.app .rows .entryName { font-weight: 600; }
+.app .rows .entryName small { font-size: .875rem; margin-top: 4px; font-weight: 400; }
+.app .rows .entry b { font-weight: 700; }
+.app .rows .symbol { width: 42px; height: 42px; }
+.app .activity .phoneMonth { order: -2; }
+.app .activity #entries { order: -1; scroll-margin-top: env(safe-area-inset-top); }
+.app #monthlyTotals .summary { order: 1; }
+.app :is(#entries, .incomeCard) > .row:first-child .link {
+  border-radius: 16px;
+  padding: 0 16px;
+  background: var(--soft);
+  font-size: 1rem;
+  font-weight: 600;
+}
+.app #entries .searchbar { margin-block: 8px; }
+.app #entries .searchbar input {
+  background: var(--card);
+  border: 0;
+  border-radius: 18px;
+  font-size: 1.0625rem;
+}
+.phoneFilters {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin-bottom: 16px;
+}
+.phoneFilters::-webkit-scrollbar { display: none; }
+.app .phoneFilters button {
+  flex: none;
+  background: var(--card);
+  border-radius: 26px;
+  color: var(--muted);
+  padding: 0 15px;
+  min-height: 44px;
+  font-size: .9375rem;
+  font-weight: 600;
+}
+.app .phoneFilters button[aria-pressed="true"] { background: #3657e8; color: white; }
+.phoneFilters button:focus-visible { outline-offset: -3px; }
+.app #entries > .secondary { margin-top: 12px; }
+.app .balance.planBudget {
+  padding-block: 22px;
+  display: grid;
+  gap: 6px;
+  line-height: 1.2;
+  font-size: .9375rem;
+}
+.app .planBudget h2 { font-size: 1rem; font-weight: 600; }
+.app .planBudget .amount.huge { font-size: min(2.5rem, 14cqw); margin: 0; }
+.planBudget .row:first-of-type, .planBudget > span + .row { padding-top: 12px; }
+.app .planBudget b { font-weight: 700; }
+
+/* Keep the independent add button and the scrollable glass tab control aligned. */
+.app footer {
+  --dock-glass: color-mix(in srgb, var(--card) 60%, #9eabc9 24%);
+  --selection: color-mix(in srgb, var(--bg) 56%, transparent);
+  --glass-shadow: inset 0 1px 1px #ffffff47, inset 0 -1px 1px #9da6bf30,
+    0 3px 12px #00000016, 0 0 0 .5px #959eb940;
+}
+.app .glass-tab-dock { padding: 4px; }
+.app .glass-tab-button {
+  gap: 1px;
+  font-size: .6875rem;
+  line-height: 1.2;
+  font-weight: 600;
+}
+.glass-tab-icon { display: grid; width: 27px; height: 26px; place-items: center; }
+.glass-tab-button:nth-of-type(2) .glass-tab-icon svg {
+  border: 1.7px solid currentColor;
+  border-radius: 4px;
+  width: 26px;
+  height: 21px;
+  padding: 0 1px;
+}
+.glass-tab-button[aria-selected="true"]:first-of-type .glass-tab-icon svg {
+  fill: currentColor;
+}
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .app:not([data-opaque="true"]) footer :is(.glass-tab-material, .log) {
+    background: var(--dock-glass);
+    -webkit-backdrop-filter: blur(18px) saturate(165%);
+    backdrop-filter: blur(18px) saturate(165%);
+  }
+}
+@media (min-width: 54.01em) {
+  .app .phoneHeader { padding-top: 24px; }
+  .app .phoneFilters { flex-wrap: wrap; }
+  .app dialog:has(.spendingCalendar) { width: min(600px, 94vw); }
+  .app { --dock-bottom: 22px; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .app footer .log {
+    background: var(--card) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+@media (max-width: 23.24em) {
+  .phoneTitle .dateControl :is(.dateFull, svg:first-child) { display: none; }
+  .phoneTitle .dateControl[data-compact="false"] .dateShort { display: inline; }
+  .app .phoneTitle .dateControl { padding: 0 10px; gap: 4px; }
+  .phoneTitle h1 { font-size: min(8.8vw, 2rem); }
+  .monthRing { width: 78px; height: 78px; }
+  .app .monthRing b { font-size: 1rem; }
+  .app .monthText small { font-size: .875rem; }
+  .app .phoneMonth { gap: 8px; padding-inline: 13px; }
+  .app .phoneHeader .preview { padding-inline: 10px; font-size: .8125rem; }
+  .app .phoneHeader .preview b { font-size: .875rem; }
+}

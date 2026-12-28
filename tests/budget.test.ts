@@ -30,7 +30,7 @@ test("amounts are validated rather than silently rounded or partially parsed", (
   for (const bad of ["", "3x", "-1", "2.999", "10000000", "1e2", "Infinity", "1.4.5"]) assert.equal(amountValue(bad), null);
 });
 
-test("planned allocations, refunds, extra income, and extra bills reconcile in cents", () => {
+test("receipts within the projection leave the budget unchanged", () => {
   assert.deepEqual(planTotals(plan), { income: 2900, bills: 610, savings: 290, flex: 2000 });
   const ledger = [
     tx("base", "2024-02-01", 2900, "Income", true), tx("rent", "2024-02-01", -610, "Bills", true),
@@ -42,9 +42,10 @@ test("planned allocations, refunds, extra income, and extra bills reconcile in c
   const result = budgetFor(plan, ledger, "2024-02-04");
   assert.equal(result.entries.length, 5);
   assert.equal(result.daySpent, 0.15);
-  assert.equal(result.monthBudget, 2200);
+  assert.equal(result.received, 200);
+  assert.equal(result.monthBudget, 2000);
   assert.equal(result.monthSpent, 49.15);
-  assert.equal(result.monthLeft, 2150.85);
+  assert.equal(result.monthLeft, 1950.85);
   assert.equal(result.categories.find(x => x.category === "Food")?.amount, 0.15);
 });
 
@@ -55,7 +56,7 @@ test("adaptive allowance only carries earlier entries forward into today's targe
     tx("c", "2024-02-28", -20, "Food"),
     tx("d", "2024-02-29", -800, "Food"),
   ], "2024-02-28");
-  assert.equal(result.daily, 965);
-  assert.equal(result.dayLeft, 945);
-  assert.equal(result.monthLeft, 1110);
+  assert.equal(result.daily, 950);
+  assert.equal(result.dayLeft, 930);
+  assert.equal(result.monthLeft, 1080);
 });

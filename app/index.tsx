@@ -4,23 +4,24 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { X } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { DataTools, MonthList } from "../components/Backup";
-import { AccountPanel } from "../components/AccountPanel";
-import { Activity, Header, Today } from "../components/dashboard";
+import { AccountPanel, ProfileButton } from "../components/AccountPanel";
+import { Activity, Header, IncomeEntries, MonthSelector, Today } from "../components/dashboard";
 import { Navigation, Sheet, type Page } from "../components/Navigation";
 import { TransactionImport } from "../components/TransactionImport";
 import { PlanForm, PlanSummary, TransactionForm, nativeDraftKey } from "../components/forms";
 import { Action, IconButton, Txt, useTheme } from "../components/ui";
-import { isoDate } from "../lib/budget";
+import { isIncome, isoDate } from "../lib/budget";
 import { sampleData } from "../lib/demo";
 import type { reviewImport } from "../lib/importReview";
 import { loadData, saveTransactions } from "../lib/storage";
 import { hasLedger } from "../lib/syncLedger";
 import { useAccount, type Account } from "../lib/useAccount";
-import { changePlan, month, validate, type Ledger } from "../web/ledger";
-import type { BudgetConfig, Transaction } from "../types";
+import { changePlan, month, planAt, validate, type Ledger } from "../web/ledger";
+import type { BudgetConfig, Flow, Transaction } from "../types";
 
 type Notice = { message: string; undo?: Transaction[]; cloudUndo?: { base: Ledger; next: Ledger } };
-type Editor = { type: "entry"; initialDate: string; entry?: Transaction } | { type: "plan" | "import" | "history" };
+type Editor = { type: "entry"; initialDate: string; entry?: Transaction; initialFlow?: Flow }
+  | { type: "plan"; date: string } | { type: "import" | "history" | "profile" };
 const planKey = "expense_macros_budget_config";
 const historyKey = "expense_macros_history_v3";
 
@@ -38,7 +39,7 @@ async function savePlanAndHistory(next: Ledger, restore: boolean) {
       ? AsyncStorage.removeItem(key) : AsyncStorage.setItem(key, value)));
     throw error;
   }
-  if (next.config) await AsyncStorage.removeItem(nativeDraftKey).catch(() => {});
+  if (restore && next.config) await AsyncStorage.removeItem(nativeDraftKey).catch(() => {});
 }
 
 function AppearanceOptions() {
@@ -77,6 +78,7 @@ function BudgetScreen({ cloud }: { cloud: Account }) {
   const [today, setToday] = useState(isoDate);
   const [date, setDate] = useState(isoDate);
   const [activityDate, setActivityDate] = useState(isoDate);
+  const [planDate, setPlanDate] = useState(isoDate);
   const [screen, setScreen] = useState<Page>("Today");
   const [stored, setStored] = useState<Ledger>();
   const [demo, setDemo] = useState<Ledger>();
@@ -90,7 +92,10 @@ function BudgetScreen({ cloud }: { cloud: Account }) {
   const editorBase = useRef<Ledger | undefined>(undefined);
   const personal = cloud.uid ? cloud.ledger : stored;
   const active = cloud.uid ? personal : demo || personal;
-  const draftStorageKey = cloud.uid ? `${nativeDraftKey}:${cloud.uid}` : nativeDraftKey;
+  const planDay = editor?.type === "plan" ? editor.date : planDate;
+  const draftPrefix = cloud.uid ? `${nativeDraftKey}:${cloud.uid}` : nativeDraftKey;
+  const draftStorageKey = `${draftPrefix}:${month(planDay)}`;
+  const legacyDraftKey = month(planDay) === month(today) ? draftPrefix : undefined;
   // An existing journal without a plan is never hidden behind the sample.
   const data = useMemo(() => active && {
     ...active,
@@ -116,6 +121,7 @@ function BudgetScreen({ cloud }: { cloud: Account }) {
       setToday(now);
       setDate(value => value === today || value > now ? now : value);
       setActivityDate(value => month(value) === month(today) || value > now ? now : value);
+      setPlanDate(value => month(value) === month(today) || month(value) === month(now) ? now : value);
     }
     const subscription = AppState.addEventListener("change", state => { if (state === "active") update(); });
     const timer = setInterval(update, 45000);
@@ -149,14 +155,13 @@ function BudgetScreen({ cloud }: { cloud: Account }) {
     editorBase.current = next && cloud.uid ? real : undefined;
     setSaveError("");
     setEditor(next);
-    if (next) setNotice(undefined);
+    if (next && next.type !== "profile") setNotice(undefined);
   }
   const close = () => show();
-  const setup = () => show({ type: "plan" });
-  function entry(tx?: Transaction) {
-    const initialDate = screen === "Today" ? date :
-      screen === "Activity" && month(activityDate) !== month(today) ? activityDate : today;
-    show({ type: "entry", initialDate, entry: tx });
+  const setup = () => show({ type: "plan", date: screen === "Plan" ? planDate : screen === "Activity" ? activityDate : date });
+  function entry(tx?: Transaction, initialFlow?: Flow) {
+    const selected = screen === "Today" ? date : screen === "Plan" ? planDate : activityDate;
+    show({ type: "entry", initialDate: selected > today ? today : selected, entry: tx, initialFlow });
   }
   function day(next: string) {
     setDate(next);
@@ -176,7 +181,6 @@ function BudgetScreen({ cloud }: { cloud: Account }) {
       validate(next);
       if (cloud.uid) {
         const { before, after } = await cloud.save(base, next, target === "restore");
-        if (target === "plan") await AsyncStorage.removeItem(draftStorageKey).catch(() => {});
         if (notice.undo) notice = before === after ? { message: notice.message }
           : { ...notice, undo: before.transactions, cloudUndo: { base: after, next: before } };
       } else if (sample && target === "current") setDemo(next);
@@ -186,6 +190,10 @@ function BudgetScreen({ cloud }: { cloud: Account }) {
         } else await saveTransactions(next.transactions);
         setStored(next);
         setDemo(undefined);
+      }
+      if (target === "plan") {
+        await AsyncStorage.removeItem(draftStorageKey).catch(() => {});
+        if (legacyDraftKey) await AsyncStorage.removeItem(legacyDraftKey).catch(() => {});
       }
       setEditor(undefined);
       setNotice(notice);
@@ -202,6 +210,7 @@ function BudgetScreen({ cloud }: { cloud: Account }) {
     if (restore) {
       if (await persist(next, { message: "Backup restored" }, "restore", base)) {
         setScreen("Today");
+        setPlanDate(today);
         setActivityDate(today);
         day(today);
       }
@@ -220,11 +229,14 @@ function BudgetScreen({ cloud }: { cloud: Account }) {
   }
   async function updateEntry(tx: Transaction) {
     const editing = editor?.type === "entry" && editor.entry;
-    const base = editorBase.current ?? account;
+    const firstIncome = sample && !editing && isIncome(tx);
+    const base = firstIncome ? real : editorBase.current ?? account;
     const rows = editing ? base.transactions.map(x => x.id === tx.id ? tx : x) : [tx, ...base.transactions];
-    if (await persist({ ...base, transactions: rows }, { message: editing ? "Changes saved" : sample ? "Sample entry added" : "Entry saved" }, "current", base)) {
+    const message = editing ? "Changes saved" : firstIncome ? "Income saved to your budget" : sample ? "Sample entry added" : "Entry saved";
+    if (await persist({ ...base, transactions: rows }, { message }, firstIncome ? "personal" : "current", base)) {
       if (screen === "Today") day(tx.date);
       if (screen === "Activity") setActivityDate(tx.date);
+      if (screen === "Plan") setPlanDate(month(tx.date) === month(today) ? today : tx.date);
     }
   }
   function deleteEntry(tx: Transaction) {
@@ -241,13 +253,14 @@ function BudgetScreen({ cloud }: { cloud: Account }) {
   }
   async function updatePlan(next: BudgetConfig) {
     const base = editorBase.current ?? real;
-    if (await persist(changePlan(base, next, today), { message: "Plan saved" }, "plan", base)) {
-      setScreen(real.config ? "Plan" : "Today");
-      setActivityDate(today);
-      day(today);
+    if (await persist(changePlan(base, next, planDay), { message: "Plan saved" }, "plan", base)) {
+      setPlanDate(month(planDay) === month(today) ? today : planDay);
+      setScreen("Plan");
+      setRevision(n => n + 1);
     }
   }
-  const header = (page: Page) => <Header page={page} date={date} today={today} onDate={day} sample={sample} setup={setup} />;
+  const header = (page: Page) => <Header page={page} date={date} today={today} onDate={day} sample={sample} setup={setup}
+    profile={cloud.configured && <ProfileButton user={cloud.user} onPress={() => show({ type: "profile" })} />} />;
   const banner = notice && <View style={[s.between, {
     alignSelf: "stretch", backgroundColor: c.surface, paddingLeft: 16, paddingRight: 4, borderRadius: 20,
     borderWidth: 1, borderColor: c.border, minHeight: 54, gap: 8, elevation: 3,
@@ -263,15 +276,30 @@ function BudgetScreen({ cloud }: { cloud: Account }) {
           add={() => entry()} activity={() => activity(date)} setup={setup} /></>,
         Activity: <>{header("Activity")}<Activity key={String(sample)} data={data} date={activityDate} today={today}
           onDate={setActivityDate} edit={entry} add={() => entry()} openImport={() => show({ type: "import" })} /></>,
-        Plan: <>{header("Plan")}<PlanSummary config={data.config} onEdit={setup} sample={sample} synced={!!cloud.uid} /><AppearanceOptions />
+        Plan: <>{header("Plan")}
+          <MonthSelector date={planDate} today={today} onDate={setPlanDate} future />
+          <PlanSummary date={planDate} transactions={account.transactions} config={planAt(account, planDate)}
+            onEdit={setup} sample={sample} synced={!!cloud.uid}
+            incomeControls={<IncomeEntries date={planDate} today={today} transactions={account.transactions}
+              add={() => entry(undefined, "Paycheck")} edit={entry} />} />
+          <AppearanceOptions />
           <AccountPanel account={cloud} local={stored} />
           <DataTools data={real} openImport={() => show({ type: "import" })} openHistory={() => show({ type: "history" })} /></>,
       }} />
     {editor?.type === "entry" && <TransactionForm initialDate={editor.initialDate} entry={editor.entry} busy={busy}
+      initialFlow={editor.initialFlow} personal={sample ? real : undefined}
       config={data.config} transactions={data.transactions} history={data.history} sample={sample} error={saveError}
       onClose={close} onSave={updateEntry} onDelete={deleteEntry} />}
+    {editor?.type === "profile" && <Sheet title="Profile & settings" close={close}>
+      <AccountPanel account={cloud} local={stored} />
+      <AppearanceOptions />
+    </Sheet>}
     {editor?.type === "plan" && <Sheet close={close} busy={busy}>
-      <PlanForm config={(editorBase.current ?? real).config} draftStorageKey={draftStorageKey} busy={busy} error={saveError} onSave={updatePlan} onCancel={close} />
+      <PlanForm config={(editorBase.current ?? real).config || Object.keys((editorBase.current ?? real).history).length
+        ? planAt(editorBase.current ?? real, planDay) : null}
+        date={planDay} transactions={(editorBase.current ?? real).transactions}
+        draftStorageKey={draftStorageKey} legacyDraftKey={legacyDraftKey}
+        busy={busy} error={saveError} onSave={updatePlan} onCancel={close} />
     </Sheet>}
     {editor?.type === "history" && <Sheet close={close}>
       <MonthList data={data} today={today} select={last => { close(); activity(last); }} />

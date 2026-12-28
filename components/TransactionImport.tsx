@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Keyboard, Text, View } from "react-native";
 import { expenseCategories, isoDate, money } from "../lib/budget";
 import { reviewImport } from "../lib/importReview";
-import { sum, type Ledger } from "../web/ledger";
+import { kind, type Ledger } from "../web/ledger";
 import { Action, Field, Txt, useTheme } from "./ui";
 
 export function TransactionImport({ busy, error, onSave, onCancel, ledger }: {
@@ -27,7 +27,6 @@ export function TransactionImport({ busy, error, onSave, onCancel, ledger }: {
   const canRestore = review?.restore;
   const batch = review?.batch;
   const rows = batch ? [...batch.additions, ...batch.cleared] : [];
-  const posted = rows.filter(tx => !tx.pending);
   const pending = rows.filter(tx => tx.pending);
 
   return <>
@@ -38,7 +37,7 @@ export function TransactionImport({ busy, error, onSave, onCancel, ledger }: {
           ? "This will restore the entries and any saved plan and history to your empty budget."
           : "Only new entries and posted updates will merge. Your current plan stays unchanged."}</Txt>}
         <Txt style={s.label}>{batch.additions.length} new · {batch.cleared.length} now posted · {batch.skipped} skipped</Txt>
-        <Txt style={s.muted}>Change in balance {money(sum(posted))}</Txt>
+        <Txt style={s.muted}>Change to budget {money(review.budgetChange)}</Txt>
         {pending.length > 0 && <Txt style={s.muted}>{pending.length} pending · excluded from totals</Txt>}
         {!rows.length && !canRestore && <Txt style={s.muted}>All of these entries are already in your activity.</Txt>}
       </View>
@@ -50,7 +49,7 @@ export function TransactionImport({ busy, error, onSave, onCancel, ledger }: {
         {rows.map(row => <View key={row.id} accessible style={[s.between, { flexWrap: "wrap", gap: 8 }]}>
           <View style={{ flexShrink: 1, gap: 4 }}>
             <Txt style={s.label}>{row.note || row.category}</Txt>
-            <Txt style={s.muted}>{row.date} · {row.pending ? "Pending" : row.category}</Txt>
+            <Txt style={s.muted}>{row.date} · {kind(row)}{row.pending ? " · Pending" : ""}</Txt>
           </View>
           <Txt style={s.number}>{money(row.amount)}</Txt>
         </View>)}

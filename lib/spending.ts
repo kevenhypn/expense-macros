@@ -1,5 +1,5 @@
 import type { Transaction } from "../types";
-import { localDate, moveDay, moveMonth } from "./budget.ts";
+import { affectsBudget, localDate, moveDay, moveMonth } from "./budget.ts";
 
 export const firstDay = "1900-01-01";
 
@@ -11,7 +11,7 @@ function spendingRange(transactions: readonly Transaction[], start: string, leng
   let purchases = 0, refunds = 0;
   for (const tx of transactions) {
     const day = totals.get(tx.date);
-    if (!day || tx.isSystem || tx.pending || tx.category === "Income") continue;
+    if (!day || !affectsBudget(tx) || tx.pending || tx.category === "Income") continue;
     const signed = Math.round(tx.amount * 100);
     if (signed < 0) {
       day.purchases -= signed;

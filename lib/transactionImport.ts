@@ -1,5 +1,5 @@
 import type { Transaction, TransactionCategory } from "../types";
-import { amountValue, expenseCategories, isDate, isoDate } from "./budget.ts";
+import { amountValue, expenseCategories, flows, isDate, isoDate } from "./budget.ts";
 
 export function parseTransactionImport(input: string, today = isoDate()): Transaction[] {
   const categories: readonly TransactionCategory[] = [...expenseCategories, "Income"];
@@ -18,20 +18,23 @@ export function parseTransactionImport(input: string, today = isoDate()): Transa
     const sign = rawAmount[0];
     const unsigned = amountValue(rawAmount.slice(1));
     if ((sign !== "+" && sign !== "-") || !unsigned) invalid("Use a signed, nonzero amount.");
-    const category = categories.find(value => value.toLowerCase() === rawCategory.toLowerCase());
+    const flow = flows.find(value => value.toLowerCase() === rawCategory.toLowerCase());
+    const category = categories.find(value => value.toLowerCase() === rawCategory.toLowerCase())
+      ?? (flow === "Paycheck" || flow === "Other income" ? "Income" : flow ? "Other" : undefined);
     if (!category) return invalid("Enter one of the listed categories.");
-    if (category === "Income" && sign !== "+") invalid("Income must be positive.");
+    if ((category === "Income" || flow === "Refund" || flow === "Reimbursement") && sign !== "+") invalid("Money received must be positive.");
+    if (flow === "Purchase" && sign !== "-") invalid("A purchase must be negative.");
     if (!note || note.length > 100 || account.length > 60) invalid("Enter a description up to 100 characters and an account up to 60.");
     if (status !== "posted" && status !== "pending") invalid("Use posted or pending for status.");
 
     const amount = sign === "-" ? -unsigned! : unsigned!;
     const pending = status === "pending";
-    const key = JSON.stringify([date, amount, category, note, account, status]);
+    const key = JSON.stringify([date, amount, flow ?? category, note, account, status]);
     const occurrence = (counts.get(key) ?? 0) + 1;
     counts.set(key, occurrence);
     return [{
       id: `import:${key}:${occurrence}`,
-      date, amount, category, note, account: account || undefined, pending,
+      date, amount, category, note, account: account || undefined, pending, ...(flow && { flow }),
     }];
   });
 }

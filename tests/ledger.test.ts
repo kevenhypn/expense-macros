@@ -35,11 +35,11 @@ test("pending exclusion, income and refunds, percentages, fixed and adaptive rat
   const m = metrics({ ...data, transactions }, day);
   assert.deepEqual(
     [m.monthBudget, m.purchases, m.refunds, m.monthSpent, m.monthLeft, m.daily, m.available],
-    [3000, 2.99, 1.25, 1.74, 2998.26, 100, 98.26],
+    [2700, 2.99, 1.25, 1.74, 2698.26, 90, 88.26],
   );
   assert.equal(
     metrics({ ...data, config: { ...data.config!, rolloverUnspent: true }, transactions }, day).daily,
-    157.89,
+    142.11,
   );
   assert.equal(
     metrics({ ...data, transactions: parse(row.replace("-2.99", "-2950").replace(day, "2026-06-01")) }, day)
@@ -50,7 +50,8 @@ test("pending exclusion, income and refunds, percentages, fixed and adaptive rat
 test("monthly edits preserve older months and validation rejects malformed data", () => {
   const next = changePlan(data, { ...data.config!, monthlyIncome: 4000 }, day);
   assert.equal(metrics(next, "2026-05-01").monthBudget, 2700);
-  assert.equal(metrics(next, "2026-07-01").monthBudget, 3600);
+  assert.equal(metrics(next, day).monthBudget, 3600);
+  assert.equal(metrics(next, "2026-07-01").monthBudget, 2700);
   assert.throws(() => validate({ ...data, transactions: [...parse(row), ...parse(row)] }));
   assert.throws(() => parse(row + "\ninvalid"));
   assert.equal(amountValue("4,4"), null);

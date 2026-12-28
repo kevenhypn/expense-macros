@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react-native";
 import { dateLabel, localDate, money, moveMonth } from "../lib/budget";
 import { firstDay, spendingMonth } from "../lib/spending";
 import type { Transaction } from "../types";
-import { month } from "../web/ledger";
+import { kind, month } from "../web/ledger";
 import { Badge, IconButton, Txt, useTheme } from "./ui";
 
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -64,7 +64,7 @@ export function SpendingCalendar({ transactions, date, today }: {
     </View>
     <View style={[s.panel, { padding: 16, gap: 10, flexDirection: large ? "column" : "row" }]}>
       {total("Spent", purchases, c.accent)}
-      {total("Refunded", refunds, c.green)}
+      {total("Credits", refunds, c.green)}
       {total(net < 0 ? "Net refund" : "Net spent", Math.abs(net), c.ink)}
     </View>
     <View style={[s.panel, { paddingHorizontal: 5, paddingTop: 14, paddingBottom: 6 }]}>
@@ -121,7 +121,7 @@ export function SpendingCalendar({ transactions, date, today }: {
       {entries.map(tx => <View key={tx.id} style={[s.row, { gap: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border, paddingTop: 12 }]}>
         <Badge category={tx.category} note={tx.note} size={36} refund={tx.amount > 0} />
         <View style={[s.between, { flex: 1, gap: 6 }, large && { flexDirection: "column", alignItems: "flex-start" }]}>
-          <Txt style={[s.label, { flexShrink: 1 }]}>{tx.note || tx.category}</Txt>
+          <Txt style={[s.label, { flexShrink: 1 }]}>{tx.note || (kind(tx) === "Purchase" ? tx.category : kind(tx))}</Txt>
           <Txt style={[s.number, { fontSize: 16, color: tx.amount > 0 ? c.green : c.ink }]}>
             {tx.amount > 0 ? "+" : ""}{money(tx.amount)}
           </Txt>

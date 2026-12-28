@@ -1,4 +1,12 @@
-import type { BudgetConfig, Transaction, TransactionCategory } from "../types";
+import type { BudgetConfig, Transaction, TransactionCategory, Flow } from "../types";
+
+export const flows = ["Purchase", "Paycheck", "Other income", "Refund", "Reimbursement", "Loan", "Transfer"] as const;
+export const flowOf = (tx: Transaction): Flow => tx.flow ??
+  (tx.category === "Income" ? "Other income" : tx.amount > 0 ? "Refund" : "Purchase");
+export const isIncome = (tx: Transaction) => flowOf(tx) === "Paycheck" || flowOf(tx) === "Other income";
+export const defaultAffectsBudget = (flow: Flow) => flow !== "Loan" && flow !== "Transfer";
+export const affectsBudget = (tx: Transaction) => !tx.isSystem &&
+  (isIncome(tx) || flowOf(tx) === "Purchase" || (tx.affectsBudget ?? defaultAffectsBudget(flowOf(tx))));
 
 export const flexible = ["Food", "Groceries", "Shopping", "Transport", "Entertainment", "Health", "Other"] as const;
 export const expenseCategories = [...flexible, "Bills", "Savings"] as const;
@@ -63,44 +71,75 @@ export function planTotals(config: BudgetConfig) {
   return { income: income / 100, bills: bills / 100, savings: savings / 100, flex: (income - bills - savings) / 100 };
 }
 
+// Allocate paid amounts against each reserve in date order. Only the excess
+// spends flexible money. The original entries remain intact for edits/export.
+export function applyReserves(config: BudgetConfig, entries: readonly Transaction[]) {
+  const paid = new Map<string, number>();
+  const reserves = new Map(config.bills.map(b => [b.id, cents(b.amount)]));
+  const spending: Transaction[] = [];
+  const eligible = entries.filter(tx => !tx.pending && affectsBudget(tx) && !isIncome(tx));
+  for (const tx of eligible.sort((a, b) => a.date.localeCompare(b.date))) {
+    const reserve = tx.billId ? reserves.get(tx.billId) : undefined;
+    if (reserve === undefined || tx.amount >= 0 || tx.category !== "Bills" || !tx.billId) {
+      spending.push(tx);
+      continue;
+    }
+    const prior = paid.get(tx.billId) ?? 0;
+    const payment = -cents(tx.amount);
+    paid.set(tx.billId, prior + payment);
+    const extra = payment - Math.max(0, reserve - prior);
+    if (extra > 0) spending.push({ ...tx, amount: -extra / 100 });
+  }
+  const billStatus = config.bills.map(bill => {
+    const amount = paid.get(bill.id) ?? 0;
+    const due = cents(bill.amount) - amount;
+    return { ...bill, paid: amount / 100, remaining: Math.max(0, due) / 100, overpaid: Math.max(0, -due) / 100 };
+  });
+  return { spending, billStatus };
+}
+
 export function budgetFor(config: BudgetConfig, transactions: Transaction[], date: string) {
-  const plan = planTotals(config);
   const prefix = date.slice(0, 7);
   const day = localDate(date).getDate();
   const days = localDate(moveDay(moveMonth(date, 1), -1)).getDate();
-  // Planned income, bills and savings already live in the plan. Legacy system rows
-  // are kept in storage and never counted a second time.
   const entries = transactions.filter(tx => !tx.isSystem && tx.date.startsWith(prefix));
+  const receivedCents = entries.reduce((n, tx) =>
+    !tx.pending && tx.date <= date && isIncome(tx) ? n + cents(tx.amount) : n, 0);
+  const received = receivedCents / 100;
+  // Keep historical plans unchanged. An explicit expected amount stays fixed
+  // even if receipts exceed it. Received-only months follow posted paychecks.
+  const incomeMode = config.incomeMode ?? (config.monthlyIncome > 0 ? "expected" : "received");
+  const budgetIncome = incomeMode === "received" ? received
+    : config.incomeMode === "expected" ? config.monthlyIncome : Math.max(config.monthlyIncome, received);
+  const effective = planTotals({ ...config, monthlyIncome: budgetIncome });
+  const hasBudget = !!(config.incomeMode || budgetIncome || effective.bills || effective.savings);
+  const plan = { ...effective, income: config.monthlyIncome };
+  const { spending, billStatus } = applyReserves(config, entries);
   const byCategory: Partial<Record<TransactionCategory, number>> = {};
-  let earned = 0;
   let spent = 0;
   let daySpent = 0;
-  let priorNet = 0, todayIncome = 0, incomeToDate = 0;
-  for (const tx of entries) {
-    if (tx.pending) continue;
+  let priorNet = 0;
+  for (const tx of spending) {
     const signed = cents(tx.amount);
-    if (tx.category === "Income") {
-      earned += signed;
-      if (tx.date <= date) incomeToDate += signed;
-      if (tx.date === date) todayIncome += signed;
-    }
-    else {
-      spent -= signed;
-      byCategory[tx.category] = (byCategory[tx.category] ?? 0) - signed;
-      if (tx.date === date) daySpent -= signed;
-    }
+    spent -= signed;
+    byCategory[tx.category] = (byCategory[tx.category] ?? 0) - signed;
+    if (tx.date === date) daySpent -= signed;
     if (tx.date < date) priorNet += signed;
   }
   const limit = cents(plan.flex);
-  const daily = config.rolloverUnspent
-    ? Math.round((limit + priorNet + todayIncome) / (days - day + 1))
-    : Math.round((limit + incomeToDate) / days);
+  const daily = Math.max(0, config.rolloverUnspent
+    ? Math.round((limit + priorNet) / (days - day + 1))
+    : Math.round(limit / days));
   return {
-    plan, entries,
+    plan, entries, spending, received, projectedIncome: budgetIncome, budgetIncome, incomeMode, hasBudget, billStatus,
+    budgetPercent: limit > 0 ? Math.max(0, Math.round(100 * spent / limit)) : null,
+    monthlyOver: Math.max(0, spent - limit) / 100,
+    dayOver: Math.max(0, daySpent - daily) / 100,
+    remaining: (limit + priorNet - daySpent) / 100,
     categories: expenseCategories.map(category => ({ category, amount: (byCategory[category] ?? 0) / 100 })),
-    monthBudget: (limit + earned) / 100,
+    monthBudget: limit / 100,
     monthSpent: spent / 100,
-    monthLeft: (limit + earned - spent) / 100,
+    monthLeft: (limit - spent) / 100,
     daily: daily / 100,
     daySpent: daySpent / 100,
     dayLeft: (daily - daySpent) / 100,

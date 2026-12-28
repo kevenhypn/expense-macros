@@ -48,7 +48,7 @@ test("a stale month rollover cannot split the active plan from its history", () 
   const retried = changePlan(changed, plan(1600), "2026-12-01");
   const saved = mergeLedger(changed, retried, changed);
   assert.deepEqual(planAt(saved, "2026-11-30"), plan(1500));
-  assert.deepEqual(planAt(saved, "2026-12-01"), saved.config);
+  assert.deepEqual(planAt(saved, "2026-12-01"), plan(1600));
 });
 
 test("entry changes and their undo preserve an independent plan change", () => {

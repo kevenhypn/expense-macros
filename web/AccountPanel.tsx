@@ -1,6 +1,20 @@
+import { useState } from "react";
+import { UserRound } from "lucide-react-native";
 import { hasLedger } from "../lib/syncLedger";
 import { useAccountActions, type Account } from "../lib/useAccount";
 import type { Ledger } from "./ledger";
+
+export function Avatar({ user }: { user: Account["user"] }) {
+  const [failed, setFailed] = useState<string>();
+  const photo = user?.photoURL;
+  const initials = user?.displayName?.trim().split(/\s+/).slice(0, 2)
+    .map(name => Array.from(name)[0]).join("") || Array.from(user?.email || "")[0];
+  return <span className="avatar" aria-hidden="true">
+    {initials ? initials.toUpperCase() : <UserRound size={24} />}
+    {photo?.startsWith("https://") && photo !== failed &&
+      <img key={photo} alt="" referrerPolicy="no-referrer" src={photo} onError={() => setFailed(photo)} />}
+  </span>;
+}
 
 export function AccountPanel({ account, local }: { account: Account; local?: Ledger }) {
   const form = useAccountActions(account);
@@ -9,7 +23,16 @@ export function AccountPanel({ account, local }: { account: Account; local?: Led
   return <section className="stack" aria-label="Account and sync">
     <h3>Account &amp; sync</h3>
     {account.user ? <>
-      <strong>{account.user.email}</strong>
+      <div className="inline profileIdentity">
+        <Avatar user={account.user} />
+        <div>
+          {account.user.displayName && <strong>{account.user.displayName}</strong>}
+          <div>{account.user.email}</div>
+          <small>{account.user.providerData.map(({providerId}) =>
+            providerId === "google.com" ? "Google" : providerId === "password" ? "Email and password" : providerId
+          ).join(" · ")}</small>
+        </div>
+      </div>
       {account.uid ? <>
         <small>{account.online ? "Budget synced to your account." : "Waiting for cloud connection."}</small>
         {account.problem && <button className="secondary" onClick={account.retry}>Retry sync</button>}

@@ -1,0 +1,123 @@
+.app dialog:has(.spendingCalendar) {
+  background: var(--bg);
+}
+.app .spendingCalendar .card {
+  padding: 16px;
+  border-radius: 24px;
+}
+.app .calendarMonth h3 {
+  flex: 1;
+  font-size: clamp(1.25rem, 6.5vw, 1.75rem);
+  line-height: 1.15;
+  letter-spacing: -0.04em;
+  font-weight: 700;
+}
+.app .calendarMonth .icon {
+  background: var(--card);
+  color: var(--accent);
+}
+.app .card.calendarTotals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+.calendarTotals > div {
+  flex: 1 0 auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.calendarTotals b {
+  display: block;
+  color: var(--fg);
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+}
+.calendarTotals > div:first-child b,
+.calendarWeek .calendarSpent {
+  color: var(--accent);
+  font-weight: 700;
+}
+.app .spendingCalendar .calendarDays {
+  padding: 14px 5px 6px;
+}
+.calendarWeek {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  color: var(--muted);
+  text-align: center;
+}
+.calendarWeek:first-child {
+  padding-bottom: 9px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.calendarWeek + .calendarWeek {
+  padding-block: 3px;
+  border-top: 1px solid var(--edge);
+}
+.app .calendarWeek button {
+  container-type: inline-size;
+  border-radius: 13px;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding: 5px 0;
+  gap: 2px;
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.2;
+}
+.calendarWeek button > :first-child {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--fg);
+}
+.calendarWeek button > :not(:first-child) {
+  font-size: min(0.75rem, 20cqi);
+  letter-spacing: -0.02em;
+}
+.calendarWeek button[aria-current] > :first-child {
+  color: var(--accent);
+  font-weight: 700;
+}
+.app .calendarWeek button[aria-pressed="true"] {
+  background: var(--soft);
+}
+.calendarWeek button[aria-pressed="true"] > :first-child {
+  background: #3056ed;
+  color: white;
+  font-weight: 700;
+}
+.app .card.calendarDetails {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.app .calendarDetails > .row:first-child {
+  margin: 0;
+  gap: 6px;
+}
+.app .calendarDetails .line {
+  border-top: 1px solid var(--edge);
+  gap: 10px;
+  padding-top: 12px;
+}
+.app .calendarDetails .symbol {
+  width: 36px;
+  height: 36px;
+}
+@media (max-width: 350px) {
+  .app .card.calendarTotals {
+    flex-direction: column;
+  }
+  .calendarTotals > div {
+    display: flex;
+    justify-content: space-between;
+  }
+}

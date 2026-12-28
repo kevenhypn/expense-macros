@@ -1,5 +1,5 @@
 import type { BudgetConfig, Transaction } from "../types";
-import { budgetFor, expenseCategories, isDate } from "../lib/budget.ts";
+import { affectsBudget, applyReserves, budgetFor, expenseCategories, flowOf, flows, isDate, isIncome, isoDate, moveMonth } from "../lib/budget.ts";
 
 export type Ledger = {
   config: BudgetConfig | null;
@@ -17,31 +17,47 @@ export const norm = (s = "") =>
     .normalize("NFKD")
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
-export function planAt(data: Ledger, date: string) {
+function blankPlan(date: string): BudgetConfig {
+  return { startDate: month(date) + "-01", monthlyIncome: 0, bills: [],
+    savingsGoal: { mode: "fixed", amount: 0 }, rolloverUnspent: true };
+}
+export function planAt(data: Ledger, date: string): BudgetConfig {
   const key = Object.keys(data.history)
     .filter((k) => k <= month(date))
     .sort()
     .pop();
-  return (key ? data.history[key] : data.config)!;
+  return (key ? data.history[key] : data.config) ?? blankPlan(date);
 }
 export function changePlan(data: Ledger, next: BudgetConfig, date: string) {
   const history = { ...data.history };
-  if (!history["0000-00"]) history["0000-00"] = data.config || next;
+  // Preserve the old effective plan on both sides of this one-month change.
+  // This keeps legacy histories readable without rewriting saved records.
+  const following = moveMonth(month(date) + "-01", 1);
+  history["0000-00"] ??= data.config ?? blankPlan(date);
+  if (month(date) !== "9999-12") history[month(following)] ??= planAt(data, following);
   history[month(date)] = next;
-  return { ...data, history, config: next };
+  return { ...data, history, config: planAt({ ...data, history }, isoDate()) };
+}
+export function budgetTransactions(data: Ledger) {
+  const groups = new Map<string, Transaction[]>();
+  for (const tx of data.transactions) {
+    const key = month(tx.date);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(tx);
+  }
+  return Array.from(groups, ([key, rows]) => applyReserves(planAt(data, key), rows).spending).flat();
 }
 export function metrics(data: Ledger, date: string) {
   const result = budgetFor(planAt(data, date), data.transactions, date);
   const posted = result.entries.filter((x) => !x.pending);
-  const purchases = -sum(posted.filter((t) => t.amount < 0 && t.category !== "Income"));
-  const refunds = sum(posted.filter((t) => t.amount > 0 && t.category !== "Income"));
-  const earned = sum(posted.filter((t) => t.category === "Income"));
-  const pending = -sum(result.entries.filter((t) => t.pending && t.amount < 0));
+  const purchases = -sum(result.spending.filter((t) => t.amount < 0));
+  const refunds = sum(result.spending.filter((t) => t.amount > 0));
+  const earned = result.received;
+  const pending = -sum(result.entries.filter((t) => t.pending && t.amount < 0 && affectsBudget(t)));
   const days = new Date(Number(date.slice(0, 4)), Number(date.slice(5, 7)), 0).getDate();
   const day = Number(date.slice(-2));
-  const throughDay = posted.filter((t) => t.date <= date);
-  const remaining = (cents(result.plan.flex) + cents(sum(throughDay))) / 100;
-  const available = Math.min(result.dayLeft, remaining);
+  // A monthly shortfall is reported on the month card, never as today's spending.
+  const available = Math.max(0, Math.min(result.dayLeft, result.remaining));
   return { ...result, purchases, refunds, earned, pending, days, day, available, posted };
 }
 export type Stats = ReturnType<typeof metrics>;
@@ -49,10 +65,11 @@ export function forecast({ monthSpent, day, days }: Stats) {
   const total = cents(monthSpent);
   return { average: Math.round(total / day) / 100, projected: Math.round((total * days) / day) / 100 };
 }
-export const kind = (x: Transaction) =>
-  x.category === "Income" ? "Income" : x.amount > 0 ? "Refund" : "Purchase";
+export const kind = flowOf;
 export const same = (a: Transaction, b: Transaction) =>
   !a.isSystem &&
+  flowOf(a) === flowOf(b) &&
+  a.billId === b.billId &&
   a.date === b.date &&
   cents(a.amount) === cents(b.amount) &&
   norm(a.note) === norm(b.note) &&
@@ -86,6 +103,8 @@ const validPlan = (p: BudgetConfig) =>
   p &&
   validMoney(p.monthlyIncome) &&
   p.monthlyIncome >= 0 &&
+  (p.incomeMode === undefined || (p.incomeMode === "expected" && p.monthlyIncome > 0)
+    || (p.incomeMode === "received" && p.monthlyIncome === 0)) &&
   isDate(p.startDate) &&
   (p.savingsGoal?.mode === "fixed"
     ? validMoney(p.savingsGoal.amount) && p.savingsGoal.amount >= 0
@@ -119,6 +138,12 @@ export function validate(data: Ledger) {
           (t.isSystem === true && t.category === "Savings" && Number.isFinite(t.amount))
         ) ||
         ![...expenseCategories, "Income"].includes(t.category) ||
+        (t.flow !== undefined && (!flows.includes(t.flow) || isIncome(t) !== (t.category === "Income")
+          || (["Paycheck", "Other income", "Reimbursement", "Refund"].includes(t.flow) && t.amount <= 0)
+          || (t.flow === "Purchase" && t.amount >= 0))) ||
+        (t.affectsBudget !== undefined && typeof t.affectsBudget !== "boolean") ||
+        (t.billId !== undefined && (typeof t.billId !== "string" || !t.billId || t.category !== "Bills"
+          || flowOf(t) !== "Purchase" || t.amount >= 0)) ||
         [t.note, t.account].some((s) => s != null && typeof s !== "string") ||
         [t.pending, t.isSystem].some((s) => s != null && typeof s !== "boolean"),
     ) ||

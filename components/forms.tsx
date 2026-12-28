@@ -1,35 +1,36 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  AccessibilityInfo, ActivityIndicator, Alert, Keyboard, Modal, Platform, Pressable,
+  AccessibilityInfo, ActivityIndicator, Alert, Keyboard, Modal, Platform, Pressable, ScrollView,
   Switch, Text, TextInput, type TextInputInstance, View, useWindowDimensions,
 } from "react-native";
-import { ArrowRight, Check, CreditCard, PencilLine, LockKeyhole, Plus, Trash2, X } from "lucide-react-native";
+import { ArrowRight, Check, ChevronDown, CreditCard, PencilLine, LockKeyhole, Plus, Trash2, X } from "lucide-react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { BudgetConfig, Transaction, TransactionCategory } from "../types";
-import { amountValue, dateLabel, expenseCategories, isoDate, isDate, money, planTotals } from "../lib/budget";
+import type { BudgetConfig, Flow, Transaction, TransactionCategory } from "../types";
+import { affectsBudget, amountValue, dateLabel, defaultAffectsBudget, expenseCategories, isoDate, isDate, isIncome, money, moveDay, moveMonth } from "../lib/budget";
 import { generateId } from "../lib/storage";
 import { kind as entryType, metrics, month, norm, same, type Ledger, type Stats } from "../web/ledger";
 import { Action, Badge, darkCategories, Field, IconButton, Txt, useTheme } from "./ui";
 import { Current } from "./Current";
 import { DateField } from "./DateField";
 
-function ImpactLine({ title, before, after, spending }: {
-  title: string; before: number; after?: number; spending?: boolean;
+function ImpactLine({ title, before, after, monthly }: {
+  title: string; before: number; after?: number; monthly?: boolean;
 }) {
   const { c, s } = useTheme();
-  const description = after === undefined ? `${title}, ${money(before)}` :
-    `${title}, from ${money(before)} to ${money(after)}`;
+  const display = (value: number) => monthly ? money(Math.abs(value)) + (value < 0 ? " over" : " left") : money(value);
+  const description = after === undefined ? `${title}, ${display(before)}` :
+    `${title}, from ${display(before)} to ${display(after)}`;
   return <View accessible accessibilityRole="text" accessibilityLabel={description} style={[s.between, { gap: 8, minHeight: 20 }]}>
     <Text maxFontSizeMultiplier={1.35} numberOfLines={1} adjustsFontSizeToFit
       style={[s.muted, { maxWidth: after === undefined ? "60%" : "38%" }]}>{title}</Text>
     <View style={[s.row, { gap: 6, flexShrink: 1 }]}>
       <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.35}
-        style={[s.muted, { fontVariant: ["tabular-nums"], flexShrink: 1 }]}>{money(before)}</Text>
+        style={[s.muted, { fontVariant: ["tabular-nums"], flexShrink: 1 }]}>{display(before)}</Text>
       {after !== undefined && <>
         <ArrowRight color={c.faint} size={15} />
         <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.35}
-          style={[s.number, { flexShrink: 1, fontSize: 16, color: after < 0 && !spending ? c.error : c.accent }]}>{money(after)}</Text>
+          style={[s.number, { flexShrink: 1, fontSize: 16, color: monthly && after < 0 ? c.error : c.accent }]}>{display(after)}</Text>
       </>}
     </View>
   </View>;
@@ -46,17 +47,22 @@ function Impact({ data, draft, valid, previous }: { data: Ledger; draft: Transac
     return { before: metrics(data, date), after: valid ? metrics(next, date) : undefined };
   }
   function line(title: string, period: "day" | "month", { before, after }: { before: Stats; after?: Stats }) {
-    const spending = !before.plan.income;
+    const spending = !before.hasBudget && !after?.hasBudget;
     const field = period === "day" ? spending ? "daySpent" : "available" : spending ? "monthSpent" : "monthLeft";
     const suffix = title === "Today" ? " today" : title === "Month" ? " this month" : " · " + title;
-    return <ImpactLine title={(spending ? "Spent" : "Left") + suffix} before={before[field]} after={after?.[field]} spending={spending} />;
+    const monthly = !spending && period === "month";
+    return <ImpactLine title={monthly ? (title === "Month" ? "This month" : title) : (spending ? "Spent" : "Available") + suffix}
+      before={before[field]} after={after?.[field]} monthly={monthly} />;
   }
   const selected = balances(draft.date);
+  const monthly = balances(monthEnd(draft.date));
   return <View style={{ gap: 6 }} accessibilityLiveRegion="polite">
+    {(isIncome(draft) || (previous && isIncome(previous))) && <ImpactLine title="Income received"
+      before={monthly.before.received} after={monthly.after?.received} />}
     {line(draft.date === today ? "Today" : dateLabel(draft.date, { month: "short", day: "numeric" }), "day", selected)}
     {affectsToday && line("Today", "day", balances(today))}
-    {line(month(draft.date) === month(today) ? "Month" : label(draft.date), "month", selected)}
-    {oldDate && month(oldDate) !== month(draft.date) && line(label(oldDate), "month", balances(oldDate))}
+    {line(month(draft.date) === month(today) ? "Month" : label(draft.date), "month", monthly)}
+    {oldDate && month(oldDate) !== month(draft.date) && line(label(oldDate), "month", balances(monthEnd(oldDate)))}
   </View>;
 }
 
@@ -118,13 +124,30 @@ const entryColumn = {
   width: "100%", maxWidth: 540, alignSelf: "center", paddingHorizontal: 16,
 } as const;
 
-export function TransactionForm({ entry, initialDate, busy, error, onClose, onSave, onDelete, config, transactions, sample, history = {} }: {
+export function TransactionForm({ entry, initialDate, busy, error, onClose, onSave, onDelete, config, transactions, sample, history = {}, initialFlow, personal }: {
+  initialFlow?: Flow; personal?: Ledger;
   entry?: Transaction; initialDate: string; busy: boolean; error?: string; onClose: () => void;
   onSave: (entry: Transaction) => void; onDelete: (entry: Transaction) => void;
   config: BudgetConfig; transactions: Transaction[]; sample: boolean; history?: Ledger["history"];
 }) {
   const { c, s, scheme, reduceMotion } = useTheme();
-  const [type, setType] = useState<ReturnType<typeof entryType>>(entry ? entryType(entry) : "Purchase");
+  const [type, setType] = useState<Flow>(entry ? entryType(entry) : initialFlow ?? "Purchase");
+  const [menu, setMenu] = useState<"flow" | "bill">();
+  const [included, setIncluded] = useState(entry ? affectsBudget(entry) : defaultAffectsBudget(type));
+  const [outgoing, setOutgoing] = useState(!!entry && entry.amount < 0);
+  const [billId, setBillId] = useState(entry?.billId);
+  const income = type === "Paycheck" || type === "Other income";
+  const directional = type === "Loan" || type === "Transfer";
+  const optional = !income && type !== "Purchase";
+  const startPersonal = sample && !entry && income && !!personal;
+  const data = startPersonal ? personal! : { config, transactions, history };
+  function selectType(next: Flow) {
+    setMenu(undefined);
+    if (next === type) return;
+    setType(next);
+    setIncluded(entry && entryType(entry) === next ? affectsBudget(entry) : defaultAffectsBudget(next));
+    setOutgoing(!!entry && entryType(entry) === next && entry.amount < 0);
+  }
   const [category, setCategory] = useState<TransactionCategory>(entry && entry.category !== "Income" ? entry.category : "Food");
   const [amount, setAmount] = useState(entry ? String(Math.abs(entry.amount)) : "");
   const [pending, setPending] = useState(entry?.pending ?? false);
@@ -135,10 +158,15 @@ export function TransactionForm({ entry, initialDate, busy, error, onClose, onSa
   const { width, height, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const value = amountValue(amount);
-  const valid = !!value && isDate(date) && date <= isoDate();
+  const { billStatus: bills, incomeMode } = metrics({ ...data, transactions: data.transactions.filter(t => t.id !== id) }, date);
+  const linked = type === "Purchase" && category === "Bills" ? billId : undefined;
+  const bill = bills.find(item => item.id === linked);
+  const missing = !!linked && !bill;
+  const valid = !!value && isDate(date) && date <= isoDate() && !missing;
   const draft: Transaction = {
-    id, amount: (value ?? 0) * (type === "Purchase" ? -1 : 1), date,
-    category: type === "Income" ? "Income" : category, note: note.trim() || undefined,
+    id, amount: (value ?? 0) * (type === "Purchase" || (directional && outgoing) ? -1 : 1), date,
+    flow: type, affectsBudget: optional ? included : undefined, billId: linked,
+    category: income ? "Income" : directional ? "Other" : category, note: note.trim() || undefined,
     account: account.trim() || undefined, pending,
   };
   useEffect(() => { if (error) AccessibilityInfo.announceForAccessibility(error); }, [error]);
@@ -146,13 +174,13 @@ export function TransactionForm({ entry, initialDate, busy, error, onClose, onSa
   function submit() {
     if (!valid || busy) return;
     Keyboard.dismiss();
-    if (!entry && transactions.some(t => same(t, draft))) {
+    if (!entry && data.transactions.some(t => same(t, draft))) {
       Alert.alert("Save a second entry?", "An entry with the same date, amount and description already exists.", [
         { text: "Cancel", style: "cancel" }, { text: "Save another", onPress: () => onSave(draft) },
       ]);
     } else onSave(draft);
   }
-  const activity = type === "Income" ? "Extra income" : type;
+  const activity = type;
   const amountInput = useRef<TextInputInstance>(null);
   const [focus, setFocus] = useState<"amount" | "merchant" | "account">();
   const [bodyHeight, setBodyHeight] = useState(0);
@@ -177,10 +205,14 @@ export function TransactionForm({ entry, initialDate, busy, error, onClose, onSa
   const visibleEnd = bodyHeight + bottom - keyboardHeight;
   const merchantLift = focus === "merchant" && keyboardHeight ? Math.max(0, merchantEnd + 8 - visibleEnd) : 0;
   const accountLift = focus === "account" && keyboardHeight ? Math.max(0, accountEnd - visibleEnd) : 0;
-  const hint = error || (amount && !valid ? "Enter a positive amount with up to two decimal places." :
+  const hint = error || (missing ? "This month has no matching bill. Choose another bill or unlink it." :
+    amount && !valid ? "Enter a positive amount with up to two decimal places." :
     pending ? "Pending entries stay out of totals until posted." :
-    type === "Income" ? "Only add income outside your monthly plan." :
-    type === "Purchase" && (category === "Bills" || category === "Savings") ? "Only include amounts beyond your plan." : "");
+    income ? incomeMode === "received" ? "Posted income updates this month’s spending budget."
+      : "This counts toward your expected income." :
+    bill ? money(bill.remaining) + " reserved before this payment." :
+    optional && !included ? "Recorded in Activity. Your budget stays unchanged." :
+    type === "Purchase" && category === "Savings" ? "Only include savings beyond your plan." : "");
   const cancel = () => { if (!busy) { Keyboard.dismiss(); onClose(); } };
   const dismiss = () => { Keyboard.dismiss(); setFocus(undefined); };
   const askDelete = () => {
@@ -190,7 +222,8 @@ export function TransactionForm({ entry, initialDate, busy, error, onClose, onSa
       { text: "Cancel", style: "cancel" }, { text: "Delete", style: "destructive", onPress: () => onDelete(entry) },
     ]);
   };
-  const noteLabel = type === "Income" ? "Source" : "Merchant or note";
+  const noteLabel = income ? "Source" : directional ? "Description" : "Merchant or note";
+  const more = type !== "Purchase" && type !== "Paycheck";
   return <Modal visible presentationStyle="pageSheet" allowSwipeDismissal={!busy}
     animationType={reduceMotion ? "none" : "slide"} onRequestClose={cancel}
     onShow={() => { if (!entry) amountInput.current?.focus(); }}>
@@ -205,7 +238,7 @@ export function TransactionForm({ entry, initialDate, busy, error, onClose, onSa
         </View>
         <Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit
           style={[s.title, { flex: 1, textAlign: "center", fontSize: 18 }]}>
-          {sample ? "Sample entry" : entry ? "Edit entry" : "New entry"}
+          {sample && !startPersonal ? "Sample entry" : entry ? "Edit " + type.toLowerCase() : "New entry"}
         </Text>
         <View style={[s.row, { gap: 4 }]}>
           {entry && <IconButton label="Delete transaction" disabled={busy} onPress={askDelete}>
@@ -221,13 +254,15 @@ export function TransactionForm({ entry, initialDate, busy, error, onClose, onSa
       <View style={[entryColumn, { flex: 1, minHeight: ios ? undefined : bodyHeight, gap, paddingTop: compact ? 0 : 6 }]}
         onLayout={event => setBodyHeight(event.nativeEvent.layout.height)}>
         <View style={[s.row, { borderRadius: 18, backgroundColor: c.track, padding: 3 }]}>
-          {(["Purchase", "Refund", "Income"] as const).map(item => <Pressable key={item} accessibilityRole="button"
-            accessibilityState={{ selected: item === type }} onPress={() => setType(item)} style={({ pressed }) => ({
-              flex: 1, justifyContent: "center", alignItems: "center", borderRadius: 15, minHeight: 44,
-              backgroundColor: item === type ? c.surface : "transparent", opacity: pressed ? 0.65 : 1,
+          {(["Purchase", "Paycheck", "More"] as const).map(item => <Pressable key={item} accessibilityRole="button"
+            accessibilityState={{ selected: item === "More" ? more : item === type }}
+            onPress={() => { if (item === "More") { dismiss(); setMenu("flow"); } else selectType(item); }} style={({ pressed }) => ({
+              flex: item === "More" && more ? 1.4 : 1, flexDirection: "row", justifyContent: "center", alignItems: "center", borderRadius: 15, minHeight: 44,
+              backgroundColor: (item === "More" ? more : item === type) ? c.surface : "transparent", opacity: pressed ? 0.65 : 1,
             })}>
             <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.4}
-              style={[s.label, { color: item === type ? c.ink : c.muted, fontSize: 15 }]}>{item}</Text>
+              style={[s.label, { flexShrink: 1, fontSize: 15 }]}>{item === "More" && more ? type : item}</Text>
+            {item === "More" && <ChevronDown size={15} color={c.muted} />}
           </Pressable>)}
         </View>
 
@@ -241,7 +276,7 @@ export function TransactionForm({ entry, initialDate, busy, error, onClose, onSa
               onSubmitEditing={dismiss} maxFontSizeMultiplier={1.1}
               style={{ flex: 1, minHeight: compact ? 48 : 60, padding: 0, color: c.ink, fontWeight: "700", fontSize: amountSize, letterSpacing: -1 }} />
           </View>
-          <Impact data={{ config, transactions, history }} draft={draft} valid={valid} previous={entry} />
+          <Impact data={data} draft={draft} valid={valid} previous={entry} />
           {!!hint && <Text accessibilityRole={error || (amount && !valid) ? "alert" : "text"}
             maxFontSizeMultiplier={1.2} style={{ color: error || (amount && !valid) ? c.error : c.muted, fontSize: 14 }}>{hint}</Text>}
         </View>
@@ -256,9 +291,27 @@ export function TransactionForm({ entry, initialDate, busy, error, onClose, onSa
             maxFontSizeMultiplier={1.4} style={{ flex: 1, color: c.ink, fontSize: 16, minHeight: compact ? 44 : 48 }} />
         </View>
 
-        {type !== "Income" && <View style={{ flex: 1, maxHeight: 310, gap: compact ? 2 : 6 }}>
-          <Text style={s.label} maxFontSizeMultiplier={1.25}>Category</Text>
-          <CategoryGrid value={category} onSelect={setCategory} />
+        {!income && <View style={{ flex: 1, maxHeight: 310, gap: compact ? 2 : 6 }}>
+          <View style={[s.between, { gap: 8 }]}>
+            <Text style={s.label} maxFontSizeMultiplier={1.25}>{directional ? "Direction" : "Category"}</Text>
+            {optional && <View style={[s.row, { gap: 6 }]}>
+              <Text style={s.muted} maxFontSizeMultiplier={1.2}>Affects budget</Text>
+              <Switch accessibilityLabel="Affects budget" value={included} onValueChange={setIncluded} trackColor={{ true: c.primary }} />
+            </View>}
+            {type === "Purchase" && (!!bills.length || missing) && <Pressable hitSlop={8} accessibilityRole="button"
+              onPress={() => { dismiss(); setMenu("bill"); }} style={[s.row, { flexShrink: 1, minHeight: 30 }]}>
+              <Text numberOfLines={1} style={[s.label, { color: c.accent, flexShrink: 1 }]}>{bill?.name ?? (missing ? "Relink bill" : "Match bill")}</Text>
+              <ChevronDown size={16} color={c.accent} />
+            </Pressable>}
+          </View>
+          {directional ? <View style={[s.row, { gap: 8, paddingTop: 8 }]}>
+            {[false, true].map(out => <Action key={String(out)} tone={outgoing === out ? "primary" : "soft"} style={{ flex: 1 }}
+              onPress={() => { dismiss(); setOutgoing(out); }}>{out ? "Money out" : "Money in"}</Action>)}
+          </View> : <CategoryGrid value={category} onSelect={item => {
+            setCategory(item);
+            if (item !== "Bills") setBillId(undefined);
+            else if (type === "Purchase" && bills.length) setMenu("bill");
+          }} />}
         </View>}
 
         <View onLayout={({ nativeEvent: { layout } }) => setAccountEnd(layout.y + layout.height)}>
@@ -277,17 +330,46 @@ export function TransactionForm({ entry, initialDate, busy, error, onClose, onSa
               onValueChange={setPending} trackColor={{ true: c.primary }} />
           </View>
         </View>
-        {sample && <Text maxFontSizeMultiplier={1.25} style={[s.muted, { textAlign: "center" }]}>Sample entries won’t be saved.</Text>}
+        {sample && <Text maxFontSizeMultiplier={1.25} style={[s.muted, { textAlign: "center" }]}>{startPersonal ? "Saving income starts your budget without sample entries." : "Sample entries won’t be saved."}</Text>}
       </View>
+      {!!menu && <Modal transparent visible animationType={reduceMotion ? "none" : "fade"} onRequestClose={() => setMenu(undefined)}>
+        <View style={{ flex: 1, justifyContent: "flex-end", padding: 16, paddingBottom: bottom, backgroundColor: c.shade }}>
+          <Pressable accessibilityLabel="Dismiss" style={{ flex: 1 }} onPress={() => setMenu(undefined)} />
+          <View style={[s.panel, s.panelBody, { maxHeight: "80%" }]}>
+            <Txt style={s.title}>{menu === "flow" ? "Entry type" : "Match a recurring bill"}</Txt>
+            <ScrollView>
+              {menu === "flow" ? (["Other income", "Refund", "Reimbursement", "Loan", "Transfer"] as const).map(item =>
+                <Action key={item} tone={type === item ? "soft" : "plain"} onPress={() => selectType(item)}>{item}</Action>
+              ) : <>
+                {bills.map(item => <Action key={item.id} tone={item.id === linked ? "soft" : "plain"} onPress={() => {
+                  setBillId(item.id); setCategory("Bills"); setMenu(undefined);
+                }}>{item.name + " · " + money(item.remaining) + " left"}</Action>)}
+                <Action tone="plain" onPress={() => { setBillId(undefined); setMenu(undefined); }}>No match · count full amount</Action>
+              </>}
+            </ScrollView>
+            <Action tone="soft" onPress={() => setMenu(undefined)}>Cancel</Action>
+          </View>
+        </View>
+      </Modal>}
     </View>
   </Modal>;
 }
 
-export function PlanSummary({ config, onEdit, sample, synced }: { config: BudgetConfig; onEdit: () => void; sample?: boolean; synced: boolean }) {
+function monthEnd(date: string) {
+  return month(date) === month(isoDate()) ? isoDate() : moveDay(moveMonth(date, 1), -1);
+}
+
+export function PlanSummary({ config, onEdit, sample, synced, date, transactions, incomeControls }: {
+  config: BudgetConfig; onEdit: () => void; sample?: boolean; synced: boolean;
+  date: string; transactions: Transaction[]; incomeControls?: ReactNode;
+}) {
   const { c, s } = useTheme();
-  const values = planTotals(config);
+  const stats = metrics({ config, transactions, history: {} }, monthEnd(date));
+  const values = stats.plan;
+  const expected = stats.incomeMode === "expected";
+  const legacy = expected && !config.incomeMode;
   const items = [
-    { key: "income", category: "Income", label: "Take-home pay" },
+    { key: "income", category: "Income", label: expected ? "Expected income" : "Income received" },
     { key: "bills", category: "Bills", label: "Recurring bills" },
     { key: "savings", category: "Savings", label: config.savingsGoal.mode === "percent"
       ? `Savings · ${config.savingsGoal.percent}%` : "Savings target" },
@@ -295,14 +377,24 @@ export function PlanSummary({ config, onEdit, sample, synced }: { config: Budget
   return <>
     <View style={[s.panel, { paddingHorizontal: 20, paddingVertical: 22, overflow: "hidden", backgroundColor: c.hero, gap: 6 }]}>
       <View pointerEvents="none" style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }}><Current /></View>
-      <Txt style={[s.label, { color: c.onHero }]}>Monthly spending budget</Txt>
+      <Txt style={[s.label, { color: c.onHero }]}>{stats.monthBudget < 0 ? "Shortfall before spending" : "Monthly spending budget"}</Txt>
       <Text adjustsFontSizeToFit numberOfLines={1} style={[s.number, { color: c.onHero, fontSize: 40, letterSpacing: -1.4 }]}>
-        {money(values.flex)}
+        {money(Math.abs(stats.monthBudget))}
       </Text>
       <Txt style={{ color: c.onHero, fontSize: 15 }}>
-        {values.flex < 0 ? "Bills and savings exceed your income." : "After bills and savings"}
+        {expected && stats.budgetIncome === values.income ? "Expected income" : "Income received"} minus bills and savings
       </Txt>
+      <View style={[s.between, { paddingTop: 12, gap: 6, flexWrap: "wrap" }]}>
+        <Txt style={{ color: c.onHero }}>Income received</Txt>
+        <Txt style={[s.number, { color: c.onHero }]}>{money(stats.received)}</Txt>
+      </View>
+      <View style={[s.between, { gap: 6, flexWrap: "wrap" }]}>
+        <Txt style={{ color: c.onHero }}>{stats.monthlyOver ? stats.monthBudget < 0 ? "Monthly shortfall" : "Over budget" : "Left after spending"}</Txt>
+        <Txt style={[s.number, { color: c.onHero }]}>{money(Math.abs(stats.monthLeft))}</Txt>
+      </View>
     </View>
+    <Action onPress={onEdit}>{sample ? "Set up my plan" : "Edit monthly plan"}</Action>
+    {incomeControls}
     <View style={[s.panel, { paddingHorizontal: 16, paddingVertical: 4 }]}>
       {items.map(({ key, label, category }, index) => <View key={key} accessible
         style={[s.between, { minHeight: 68, flexWrap: "wrap", paddingVertical: 12, gap: 8,
@@ -310,14 +402,18 @@ export function PlanSummary({ config, onEdit, sample, synced }: { config: Budget
         <View style={[s.row, { gap: 12, flexShrink: 1 }]}><Badge category={category} />
           <Txt style={[s.label, { flexShrink: 1 }]}>{label}</Txt>
         </View>
-        <Txt style={[s.number, { fontSize: 16 }]}>{money(values[key])}</Txt>
+        <Txt style={[s.number, { fontSize: 16 }]}>{money(key === "income" && !expected ? stats.received : values[key])}</Txt>
       </View>)}
+      {legacy && <Txt style={[s.muted, { paddingBottom: 12 }]}>This older plan uses the higher of expected and received income. Edit the plan to choose a fixed amount or income received.</Txt>}
     </View>
-    <Action onPress={onEdit}>{sample ? "Set up my plan" : "Edit monthly plan"}</Action>
     {config.bills.length > 0 && <View style={[s.panel, s.panelBody]}>
       <Text accessibilityRole="header" style={s.title}>Bill details</Text>
-      {config.bills.map(bill => <View accessible key={bill.id} style={[s.between, { flexWrap: "wrap", gap: 6 }]}>
-        <Txt style={[s.muted, { flexShrink: 1 }]}>{bill.name}</Txt><Txt style={s.number}>{money(bill.amount)}</Txt>
+      <Txt style={s.muted}>Choose Match bill on a purchase to use the amount already reserved.</Txt>
+      {stats.billStatus.map(bill => <View accessible key={bill.id} style={{ gap: 5 }}>
+        <View style={[s.between, { flexWrap: "wrap", gap: 6 }]}>
+          <Txt style={[s.label, { flexShrink: 1 }]}>{bill.name}</Txt><Txt style={s.number}>{money(bill.amount)}</Txt>
+        </View>
+        <Txt style={s.muted}>{money(bill.paid)} paid · {bill.overpaid ? money(bill.overpaid) + " over" : money(bill.remaining) + " left"}</Txt>
       </View>)}
     </View>}
     <View style={[s.panel, s.panelBody, s.fieldGroup]}>
@@ -337,9 +433,14 @@ export function PlanSummary({ config, onEdit, sample, synced }: { config: Budget
 }
 
 export const nativeDraftKey = "expense_macros_native_draft_v3";
+type IncomeMode = NonNullable<BudgetConfig["incomeMode"]>;
+function modeForIncome(amount: number): IncomeMode {
+  return amount > 0 ? "expected" : "received";
+}
 function planFields(config: BudgetConfig | null) {
   return {
-    income: config ? String(config.monthlyIncome) : "",
+    incomeMode: config?.incomeMode ?? modeForIncome(config?.monthlyIncome ?? 0),
+    income: config?.monthlyIncome ? String(config.monthlyIncome) : "",
     bills: config?.bills.map(bill => ({ ...bill, amount: String(bill.amount) })) ?? [],
     mode: config?.savingsGoal.mode ?? "fixed",
     fixed: config?.savingsGoal.mode === "fixed" ? String(config.savingsGoal.amount) : "",
@@ -352,18 +453,20 @@ type PlanDraft = ReturnType<typeof planFields>;
 
 function validDraft(form: PlanDraft | null): form is PlanDraft {
   return !!form && typeof form.income === "string" && (form.mode === "fixed" || form.mode === "percent")
+    && (form.incomeMode === undefined || form.incomeMode === "expected" || form.incomeMode === "received")
     && typeof form.fixed === "string" && typeof form.rate === "string" && typeof form.rollover === "boolean"
     && (form.bulk === null || typeof form.bulk === "string") && Array.isArray(form.bills)
     && form.bills.every(b => !!b && typeof b.name === "string" && typeof b.amount === "string" && typeof b.id === "string");
 }
 
-export function PlanForm({ config, onSave, onCancel, busy, error, draftStorageKey = nativeDraftKey }: {
-  config: BudgetConfig | null; onSave: (config: BudgetConfig) => void; onCancel: () => void; busy: boolean; error?: string; draftStorageKey?: string;
+export function PlanForm({ config, onSave, onCancel, busy, error, draftStorageKey, legacyDraftKey, date, transactions }: {
+  date: string; transactions: Transaction[]; legacyDraftKey?: string;
+  config: BudgetConfig | null; onSave: (config: BudgetConfig) => void; onCancel: () => void; busy: boolean; error?: string; draftStorageKey: string;
 }) {
   const { c, s } = useTheme();
   const base = JSON.stringify(config);
   const [fields, setFields] = useState(() => planFields(config));
-  const { income, bills, mode, fixed, rate, rollover, bulk } = fields;
+  const { incomeMode, income, bills, mode, fixed, rate, rollover, bulk } = fields;
   const [saved, setSaved] = useState<PlanDraft | null>(null);
   const [draftError, setDraftError] = useState("");
   const [saveError, setSaveError] = useState("");
@@ -371,18 +474,22 @@ export function PlanForm({ config, onSave, onCancel, busy, error, draftStorageKe
   const blocked = busy || draftState !== "ready";
   useEffect(() => {
     let active = true;
-    AsyncStorage.getItem(draftStorageKey).then(raw => {
+    AsyncStorage.getItem(draftStorageKey).then(raw =>
+      raw === null && legacyDraftKey ? AsyncStorage.getItem(legacyDraftKey) : raw
+    ).then(raw => {
       if (!active || raw === null) return;
       const draft = JSON.parse(raw);
       if (draft?.base !== base) return;
       if (!validDraft(draft.form)) throw new Error("Invalid draft");
-      setFields(draft.form);
-      setSaved(draft.form);
+      const form = draft.form;
+      const restored = { ...form, incomeMode: form.incomeMode ?? modeForIncome(amountValue(form.income) ?? 0) };
+      setFields(restored);
+      setSaved(restored);
     }).catch(() => {
       if (active) setDraftError("Couldn’t load your draft. Your monthly plan is unchanged.");
     }).finally(() => { if (active) setDraftState("ready"); });
     return () => { active = false; };
-  }, [base, draftStorageKey]);
+  }, [base, draftStorageKey, legacyDraftKey]);
 
   async function storeDraft(discard = false) {
     if (blocked) return;
@@ -400,6 +507,7 @@ export function PlanForm({ config, onSave, onCancel, busy, error, draftStorageKe
         await AsyncStorage.setItem(draftStorageKey, JSON.stringify({ base, form: fields }));
         setSaved(fields);
       }
+      if (legacyDraftKey) await AsyncStorage.removeItem(legacyDraftKey);
       AccessibilityInfo.announceForAccessibility(discard ? "Draft discarded" : "Draft saved on this device");
     } catch {
       if (discard) setDraftError("Couldn’t discard the draft. Try again.");
@@ -418,16 +526,17 @@ export function PlanForm({ config, onSave, onCancel, busy, error, draftStorageKe
   const setBills = (bills: PlanDraft["bills"]) => change({ bills });
   const setBulk = (bulk: string | null) => change({ bulk });
   const [issue, setIssue] = useState("");
-  const monthlyIncome = amountValue(income);
+  const monthlyIncome = incomeMode === "expected" ? amountValue(income) : 0;
+  const invalidIncome = incomeMode === "expected" && !monthlyIncome;
   const savings = amountValue((mode === "percent" ? rate : fixed) || "0");
   const normalized = bills.map(bill => ({ ...bill, name: bill.name.trim(), amount: amountValue(bill.amount) }));
   const plan: BudgetConfig = {
-    monthlyIncome: monthlyIncome ?? 0, startDate: config?.startDate ?? isoDate(), rolloverUnspent: rollover,
+    incomeMode, monthlyIncome: monthlyIncome ?? 0, startDate: config?.startDate ?? date, rolloverUnspent: rollover,
     savingsGoal: mode === "percent" ? { mode, percent: savings ?? 0 } : { mode, amount: savings ?? 0 },
     bills: normalized.filter(bill => bill.name && bill.amount).map(bill => ({ ...bill, amount: bill.amount! })),
   };
-  const preview = planTotals(plan);
-  const problem = monthlyIncome === null ? "Enter your monthly take-home pay, or 0 if you have no income."
+  const preview = metrics({ config: plan, transactions, history: {} }, monthEnd(date));
+  const problem = invalidIncome ? "Enter expected income above $0 or choose Income received."
     : savings === null || (mode === "percent" && savings > 100) ? mode === "percent" ? "Enter a savings percentage from 0 to 100." : "Enter a valid savings amount."
     : normalized.some(bill => !bill.name || !bill.amount) ? "Each bill needs a name and an amount greater than $0."
     : new Set(normalized.map(bill => norm(bill.name) || bill.name)).size !== bills.length ? "Give each bill a different name so it counts only once."
@@ -455,8 +564,8 @@ export function PlanForm({ config, onSave, onCancel, busy, error, draftStorageKe
   if (draftState === "loading") return <ActivityIndicator accessibilityLabel="Loading plan" color={c.accent} />;
   return <>
     <View style={s.fieldGroup}>
-      <Text accessibilityRole="header" style={[s.title, { fontSize: 30 }]}>{config ? "Edit monthly plan" : "Build your plan"}</Text>
-      <Txt style={s.muted}>{config ? "Changes apply from this month forward." : "Start with take-home pay. We’ll set aside bills and savings before calculating your daily target."}</Txt>
+      <Text accessibilityRole="header" style={[s.title, { fontSize: 30 }]}>{dateLabel(date, { month: "long", year: "numeric" })} plan</Text>
+      <Txt style={s.muted}>Changes apply only to this month.</Txt>
     </View>
     {saved && <View style={[s.between, { flexWrap: "wrap", padding: 12, backgroundColor: c.soft, borderRadius: 19, gap: 8 }]}>
       <Txt style={[s.label, { color: c.accent }]}>{saved === fields ? "Saved draft loaded" : "Editing draft"}</Txt>
@@ -464,8 +573,25 @@ export function PlanForm({ config, onSave, onCancel, busy, error, draftStorageKe
     </View>}
     {!!draftError && <Text accessibilityRole="alert" style={{ color: c.error }}>{draftError}</Text>}
     <View style={[s.panel, s.panelBody]}>
-      <Field label="Monthly take-home pay ($)" value={income} onChangeText={income => change({ income })} placeholder="0.00"
-        inputMode="decimal" maxLength={14} style={{ fontSize: 23, fontWeight: "600" }} />
+      <Txt style={s.label}>Base my budget on</Txt>
+      <View style={[s.row, { gap: 3, padding: 3, borderRadius: 16, backgroundColor: c.track }]}>
+        {(["expected", "received"] as const).map(value => <Pressable key={value} accessibilityRole="button"
+          accessibilityState={{ selected: incomeMode === value }} disabled={blocked}
+          onPress={() => { Keyboard.dismiss(); change({ incomeMode: value }); }}
+          style={({ pressed }) => ({ flex: 1, minHeight: 44, padding: 6, borderRadius: 13, alignItems: "center",
+            justifyContent: "center", opacity: pressed ? .7 : 1, backgroundColor: incomeMode === value ? c.surface : "transparent" })}>
+          <Txt style={[s.label, { textAlign: "center", color: incomeMode === value ? c.accent : c.muted }]}>
+            {value === "expected" ? "Expected income" : "Income received"}
+          </Txt>
+        </Pressable>)}
+      </View>
+      {incomeMode === "expected" && <Field label="Expected monthly income ($)" value={income}
+        onChangeText={income => change({ income })} placeholder="0.00"
+        inputMode="decimal" maxLength={14} style={{ fontSize: 23, fontWeight: "600" }} />}
+      <Txt style={s.muted}>{incomeMode === "expected"
+        ? "Your budget stays fixed. Paychecks count toward the expected amount and never increase it."
+        : "Your budget updates when you add, edit or remove posted income this month."}</Txt>
+      <Txt style={s.muted}>{money(preview.received)} received this month</Txt>
       <View style={s.divider} />
       <View style={[s.between, { flexWrap: "wrap", gap: 6 }]}>
         <Txt style={s.label}>Savings target</Txt>
@@ -485,7 +611,7 @@ export function PlanForm({ config, onSave, onCancel, busy, error, draftStorageKe
     </View>
     <View style={[s.panel, s.panelBody]}>
       <View style={[s.between, { flexWrap: "wrap", gap: 6 }]}>
-        <Txt style={s.label}>Recurring bills</Txt><Txt style={s.number}>{money(preview.bills)}</Txt>
+        <Txt style={s.label}>Recurring bills</Txt><Txt style={s.number}>{money(preview.plan.bills)}</Txt>
       </View>
       {!bills.length && <Txt style={s.muted}>Include rent, insurance and monthly subscriptions.</Txt>}
       {bills.map((bill, index) => <View key={bill.id} style={{ gap: 12 }}>
@@ -522,12 +648,12 @@ export function PlanForm({ config, onSave, onCancel, busy, error, draftStorageKe
       </View>
       <View style={s.divider} />
       <View style={[s.between, { flexWrap: "wrap", gap: 6 }]} accessibilityLiveRegion="polite">
-        <Txt style={s.label}>Monthly spending budget</Txt>
-        <Txt style={[s.number, { color: preview.flex < 0 ? c.error : c.accent, fontSize: 21 }]}>
-          {monthlyIncome !== null && savings !== null && (mode !== "percent" || savings <= 100) ? money(preview.flex) : "—"}
+        <Txt style={s.label}>{!invalidIncome && preview.monthBudget < 0 ? "Shortfall before spending" : "Monthly spending budget"}</Txt>
+        <Txt style={[s.number, { color: preview.monthBudget < 0 ? c.error : c.accent, fontSize: 21 }]}>
+          {!invalidIncome && savings !== null && (mode !== "percent" || savings <= 100) ? money(Math.abs(preview.monthBudget)) : "—"}
         </Txt>
       </View>
-      {preview.flex < 0 && <Txt style={{ color: c.error }}>Bills and savings exceed your income.</Txt>}
+      {!invalidIncome && preview.monthBudget < 0 && <Txt style={{ color: c.error }}>Bills and savings exceed your income.</Txt>}
     </View>
     {!!((issue && problem) || error) && <Text accessibilityRole="alert" style={{ color: c.error }}>{(issue && problem) || error}</Text>}
     <Action onPress={submit} disabled={blocked}>{busy ? "Saving…" : "Save monthly plan"}</Action>

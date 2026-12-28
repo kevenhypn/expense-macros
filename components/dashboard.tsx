@@ -1,11 +1,11 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Info, ReceiptText, Search, X } from "lucide-react-native";
 import DateTimePicker, { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
 import Svg, { Line } from "react-native-svg";
 import type { Transaction } from "../types";
-import { dateLabel, isoDate, localDate, money, moveDay, moveMonth } from "../lib/budget";
-import { metrics, month, forecast, kind, planAt, type Ledger, type Stats } from "../web/ledger";
+import { affectsBudget, isIncome, dateLabel, isoDate, localDate, money, moveDay, moveMonth } from "../lib/budget";
+import { budgetTransactions, metrics, month, forecast, kind, planAt, type Ledger, type Stats } from "../web/ledger";
 import { Action, Badge, IconButton, Txt, useTheme } from "./ui";
 import { Sheet, type Page } from "./Navigation";
 import { SpendingCalendar } from "./SpendingCalendar";
@@ -13,6 +13,8 @@ import { spendingWeek } from "../lib/spending";
 import { Current } from "./Current";
 
 const short = (date: string) => dateLabel(date, { month: "short", day: "numeric" });
+const monthAsOf = (date: string, today: string) =>
+  month(date) === month(today) ? today : moveDay(moveMonth(date, 1), -1);
 const byDate = (a: Transaction, b: Transaction) => b.date.localeCompare(a.date);
 const relative = (date: string, today: string) => date === today ? "Today" : date === moveDay(today, -1) ? "Yesterday" : short(date);
 type Dates = { date: string; today: string; onDate: (date: string) => void };
@@ -20,8 +22,12 @@ type ListActions = { edit: (item: Transaction) => void; add: () => void };
 const fit = { numberOfLines: 1, adjustsFontSizeToFit: true };
 const wrap = { flexWrap: "wrap", gap: 8 } as const;
 
-export function Header({ page, date, today, onDate, sample, setup }: Dates & { page: Page; sample: boolean; setup: () => void }) {
+export function Header({ page, date, today, onDate, sample, setup, profile }: Dates & {
+  page: Page; sample: boolean; setup: () => void; profile?: ReactNode;
+}) {
   const { c, s, scheme } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const compactDate = !!profile && (date !== today || (width - 32) / Math.max(1, fontScale) < 340);
   const [picker, setPicker] = useState(false);
   function selected(d: string) {
     setPicker(false);
@@ -33,16 +39,20 @@ export function Header({ page, date, today, onDate, sample, setup }: Dates & { p
       if (day && event.type === "set") selected(isoDate(day));
     } }) : setPicker(true);
   return <View style={{ gap: 12 }}>
-    <View style={[s.between, wrap]}>
-      <Text accessibilityRole="header" style={{ color: c.ink, fontSize: 36, letterSpacing: -1.35, fontWeight: "700" }}>
+    <View style={[s.row, { gap: 10 }]}>
+      <Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit
+        style={{ flex: 1, color: c.ink, fontSize: 36, letterSpacing: -1.35, fontWeight: "700" }}>
         {page === "Today" ? relative(date, today) : page}
       </Text>
       {page === "Today" && <Pressable accessibilityRole="button" accessibilityLabel={"Select date, " + date} onPress={showPicker}
-        style={({ pressed }) => [s.row, { paddingHorizontal: 14, minHeight: 44, backgroundColor: c.surface, borderRadius: 24, gap: 7, opacity: pressed ? .6 : 1 }]}>
-        <CalendarDays color={c.accent} size={17} />
-        <Txt style={{ fontSize: 15, fontWeight: "600" }}>{dateLabel(date, { weekday: "short", month: "short", day: "numeric" })}</Txt>
+        style={({ pressed }) => [s.row, { paddingHorizontal: compactDate ? 10 : 14, minHeight: 44, backgroundColor: c.surface, borderRadius: 24, gap: compactDate ? 4 : 7, opacity: pressed ? .6 : 1 }]}>
+        {!compactDate && <CalendarDays color={c.accent} size={17} />}
+        <Text maxFontSizeMultiplier={1.4} style={{ color: c.ink, fontSize: 15, fontWeight: "600" }}>
+          {compactDate ? short(date) : dateLabel(date, { weekday: "short", month: "short", day: "numeric" })}
+        </Text>
         <ChevronDown size={14} color={c.muted} />
       </Pressable>}
+      {profile}
     </View>
     {page === "Today" && date !== today && <Action tone="soft" onPress={() => selected(today)}>Back to today</Action>}
     {sample && <View style={[s.between, wrap, { backgroundColor: c.soft, borderRadius: 17, paddingHorizontal: 14 }]}>
@@ -65,10 +75,10 @@ function Allowance({ stats, date, today, info, setup }: {
 }) {
   const { c, s } = useTheme();
   const { available, daily, daySpent } = stats;
-  const over = available < 0;
-  const unplanned = !stats.plan.income;
+  const over = stats.dayOver > 0;
+  const unplanned = !stats.hasBudget;
   const used = daily > 0 ? Math.min(100, Math.max(0, daySpent / daily * 100)) : over ? 100 : 0;
-  const label = unplanned ? "Net spending" : over ? "Over budget" : date === today ? "Available today" : "Available on " + short(date);
+  const label = unplanned ? "Net spending" : date === today ? "Available today" : "Available on " + short(date);
   return <View style={[s.panel, { backgroundColor: c.hero, overflow: "hidden", paddingHorizontal: 20, paddingBottom: 22, paddingTop: 15 }]}>
     <View style={StyleSheet.absoluteFill} pointerEvents="none"><Current /></View>
     <Pressable accessibilityRole="button" accessibilityLabel={label + ", how it’s calculated"} onPress={info}
@@ -76,8 +86,8 @@ function Allowance({ stats, date, today, info, setup }: {
       <Txt style={{ color: "white", fontWeight: "600", fontSize: 17 }}>{label}</Txt>
       <Info size={16} color="white" />
     </Pressable>
-    <Text {...fit} accessibilityLabel={label + ", " + money(unplanned ? daySpent : Math.abs(available))} style={{ fontSize: 60, fontWeight: "700", color: "white", letterSpacing: -2.4, marginBottom: 24 }}>
-      {money(unplanned ? daySpent : Math.abs(available))}
+    <Text {...fit} accessibilityLabel={label + ", " + money(unplanned ? daySpent : available)} style={{ fontSize: 60, fontWeight: "700", color: "white", letterSpacing: -2.4, marginBottom: 24 }}>
+      {money(unplanned ? daySpent : available)}
     </Text>
     {unplanned ? <Action tone="plain" onPress={setup}>Set daily allowance</Action> : <>
       <View accessibilityRole="progressbar" accessible
@@ -99,15 +109,19 @@ function Month({ data, date, open, hint }: { data: Stats; date: string; open: ()
   const { c, s } = useTheme();
   const { fontScale, width } = useWindowDimensions();
   const large = fontScale > 1.35 || width < 350;
-  const used = data.monthBudget > 0 ? Math.max(0, Math.round(100 * data.monthSpent / data.monthBudget)) : null;
-  const over = data.monthLeft < 0;
+  const used = data.budgetPercent;
+  const over = data.hasBudget && data.monthlyOver > 0;
   const color = over ? c.error : c.accent;
-  const message = !data.plan.income ? money(data.monthSpent) + " spent" : money(Math.abs(data.monthLeft)) + (over ? " over" : " left");
+  const message = !data.hasBudget ? money(data.monthSpent) + " net spent"
+    : over ? money(data.monthlyOver) + (data.monthBudget < 0 ? " shortfall" : " over")
+    : money(data.monthLeft) + " left";
   const content = <>
     <View style={{ flexShrink: 1, gap: 5 }}>
       <Txt style={{ fontWeight: "600", fontSize: 17 }}>{dateLabel(date, { month: "long" })} budget</Txt>
-      <Text {...fit} style={[s.number, { fontSize: 27, letterSpacing: -.8, color: over && data.plan.income ? c.error : c.ink }]}>{message}</Text>
-      <Txt style={s.muted}>{data.plan.income ? money(data.monthSpent) + " of " + money(data.monthBudget) : "No spending target"}</Txt>
+      <Text {...fit} style={[s.number, { fontSize: 27, letterSpacing: -.8, color: over ? c.error : c.ink }]}>{message}</Text>
+      <Txt style={s.muted}>{!data.hasBudget ? "No spending target" : data.monthBudget < 0
+        ? money(data.monthSpent) + " net spent" : money(data.monthSpent) + " of " + money(data.monthBudget)}</Txt>
+      <Txt style={s.muted}>{money(data.received)} received{data.incomeMode === "expected" ? " · " + money(data.plan.income) + " expected" : ""}</Txt>
     </View>
     <View style={[s.row, { gap: 5 }]}>
       <View accessible accessibilityLabel={used === null ? "No target" : used + "% spent"}
@@ -131,7 +145,7 @@ function Chart({ data, date, today, onDate }: Dates & { data: Ledger }) {
   const { c, s } = useTheme();
   const { fontScale } = useWindowDimensions();
   const { days: week, start, end, purchases, refunds, peak } = useMemo(
-    () => spendingWeek(data.transactions, date, today), [data.transactions, date, today]);
+    () => spendingWeek(budgetTransactions(data), date, today), [data, date, today]);
   const target = metrics(data, date).daily;
   const guide = !refunds && target > 0 && (!peak || target <= peak * 1.4);
   const high = Math.max(peak, guide ? target : 0, .01);
@@ -184,9 +198,9 @@ function Entries({ items, edit, add, today, filtered }: ListActions & { items: T
       <Badge category={x.category} note={x.note} refund={kind(x) === "Refund"} />
       <View style={{ flex: 1, flexDirection: fontScale > 1.3 ? "column" : "row", alignItems: fontScale > 1.3 ? "flex-start" : "center", gap: 6 }}>
         <View style={{ flexGrow: 1, flexShrink: 1, gap: 4 }}>
-          <Txt style={s.label}>{x.note || x.category}</Txt>
+          <Txt style={s.label}>{x.note || (kind(x) === "Purchase" ? x.category : kind(x))}</Txt>
           <Txt style={{ color: c.muted, fontSize: 14 }}>
-            {x.pending ? "Pending · " : ""}{kind(x) === "Refund" ? "Refund · " : ""}{x.category} · {relative(x.date, today)}
+            {x.pending ? "Pending · " : ""}{kind(x) === "Purchase" ? x.category : kind(x)} · {relative(x.date, today)}{!affectsBudget(x) ? " · Excluded" : x.billId ? " · Linked bill" : ""}
           </Txt>
           {!!x.account && <Txt style={s.muted}>{x.account}</Txt>}
         </View>
@@ -198,17 +212,53 @@ function Entries({ items, edit, add, today, filtered }: ListActions & { items: T
   </View>;
 }
 
+export function IncomeEntries({ transactions, date, today, add, edit }: ListActions & {
+  transactions: Transaction[]; date: string; today: string;
+}) {
+  const { s } = useTheme();
+  const rows = transactions.filter(x => !x.isSystem && isIncome(x) && month(x.date) === month(date)).sort(byDate);
+  const future = month(date) > month(today);
+  return <View style={s.fieldGroup}>
+    <View style={[s.between, wrap]}>
+      <Txt style={s.title}>Income</Txt>
+      {!future && <Action tone="soft" onPress={add}>Add income</Action>}
+    </View>
+    {rows.length ? <Entries items={rows} edit={edit} add={add} today={today} />
+      : <Txt style={s.muted}>{future ? "Set expected income now and record paychecks when they arrive."
+        : "Record each paycheck or other income as you receive it."}</Txt>}
+  </View>;
+}
+
+export function MonthSelector({ date, today, onDate, future = false }: Dates & { future?: boolean }) {
+  const { c, s } = useTheme();
+  const current = month(date) === month(today);
+  function move(diff: number) {
+    const next = moveMonth(date, diff);
+    onDate(month(next) === month(today) ? today : next > today ? next : moveDay(moveMonth(next, 1), -1));
+  }
+  return <>
+    <View style={[s.panel, s.between, { padding: 4 }]}>
+      <IconButton label="Previous month" disabled={month(date) <= "1900-01"} onPress={() => move(-1)}><ChevronLeft size={20} color={c.accent} /></IconButton>
+      <Text accessibilityLiveRegion="polite" style={[s.label, { flexShrink: 1, textAlign: "center" }]}>{dateLabel(date, { month: "long", year: "numeric" })}</Text>
+      <IconButton label="Next month" disabled={future ? month(date) >= "9999-12" : current} onPress={() => move(1)}><ChevronRight size={20} color={c.accent} /></IconButton>
+    </View>
+    {!current && <Action tone="soft" onPress={() => onDate(today)}>This month</Action>}
+  </>;
+}
+
 export function Today({ data, date, today, onDate, add, edit, activity, setup }: Dates & ListActions & {
   data: Ledger; activity: () => void; setup: () => void;
 }) {
   const { c, s } = useTheme();
   const [details, setDetails] = useState(false);
   const stats = useMemo(() => metrics(data, date), [data, date]);
+  const monthDate = monthAsOf(date, today);
+  const monthly = useMemo(() => monthDate === date ? stats : metrics(data, monthDate), [data, monthDate, date, stats]);
   const recent = date === today ? data.transactions.filter(t => !t.isSystem && t.date <= today).sort(byDate).slice(0, 5)
     : stats.entries.filter(t => t.date === date);
   return <>
     <Allowance stats={stats} date={date} today={today} info={() => setDetails(true)} setup={setup} />
-    <Month data={stats} date={date} open={activity} hint="View monthly activity" />
+    <Month data={monthly} date={date} open={activity} hint="View monthly activity" />
     <Chart data={data} date={date} today={today} onDate={onDate} />
     <View style={s.fieldGroup}>
       <View style={[s.between, wrap]}>
@@ -221,16 +271,17 @@ export function Today({ data, date, today, onDate, add, edit, activity, setup }:
     </View>
     {details && <Sheet close={() => setDetails(false)}>
       <Txt style={s.title}>Your allowance</Txt>
-      <Txt style={s.muted}>{!stats.plan.income ? "Set a monthly income to start tracking a daily allowance." :
+      <Txt style={s.muted}>{!stats.hasBudget ? "Record income or set expected income to start tracking a daily allowance." :
         planAt(data, date).rolloverUnspent ? "Your adaptive target spreads the remaining budget across the days left, including this day." :
-          "Your fixed target divides your budget and extra income to date across all the days in the month."}</Txt>
-      <Totals stats={stats} />
+          "Your fixed target divides the spending budget across all the days in the month."}</Txt>
+      <Totals stats={monthly} />
       <View style={[s.panel, s.panelBody]}>
         <Row label="Daily target" amount={stats.daily} />
-        <Row label="Net spent" amount={stats.daySpent} />
+        <Row label="Net spent that day" amount={stats.daySpent} />
+        {stats.hasBudget && stats.dayOver > 0 && <Row label="Over daily target" amount={stats.dayOver} />}
         <Row label="Available" amount={stats.available} />
       </View>
-      <Txt style={s.muted}>Available spending is capped at the balance on that day. Pending transactions do not count until posted.</Txt>
+      <Txt style={s.muted}>Available is the smaller of the unused daily target and the balance on that day. It stops at $0. Pending entries only count once posted.</Txt>
       <Action onPress={() => setDetails(false)}>Done</Action>
     </Sheet>}
   </>;
@@ -245,17 +296,21 @@ function Totals({ stats }: { stats: Stats }) {
   const { s } = useTheme();
   return <View style={[s.panel, s.panelBody]}>
     <Txt style={s.label}>Monthly totals</Txt>
-    <Row label="Flexible budget" amount={stats.plan.flex} />
-    <Row label="Extra income" amount={stats.earned} />
-    <Row label="Purchases" amount={stats.purchases} />
-    <Row label="Refunds" amount={stats.refunds} />
+    <Row label="Income received" amount={stats.received} />
+    {stats.incomeMode === "expected" && <Row label="Expected income" amount={stats.plan.income} />}
+    <Row label="Income used for budget" amount={stats.budgetIncome} />
+    <Row label="Bills reserved" amount={-stats.plan.bills} />
+    <Row label="Savings" amount={-stats.plan.savings} />
+    <Row label={stats.monthBudget < 0 ? "Shortfall before spending" : "Spending budget"} amount={Math.abs(stats.monthBudget)} />
+    <Row label="Net spent" amount={stats.monthSpent} />
     <View style={s.divider} />
-    <Row label="Remaining" amount={stats.monthLeft} />
+    {stats.hasBudget && <Row label={stats.monthlyOver ? stats.monthBudget < 0 ? "Monthly shortfall" : "Over budget" : "Left this month"}
+      amount={Math.abs(stats.monthLeft)} />}
     {!!stats.pending && <Txt style={s.muted}>{money(stats.pending)} pending, excluded from totals</Txt>}
   </View>;
 }
 
-const filters = ["All", "Expenses", "Refunds", "Income", "Pending"] as const;
+const filters = ["All", "Expenses", "Income", "Refunds", "Reimbursements", "Loans", "Transfers", "Excluded", "Pending"] as const;
 export function Activity({ data, date, today, onDate, edit, add, openImport }: Dates & ListActions & {
   data: Ledger; openImport: () => void;
 }) {
@@ -264,34 +319,24 @@ export function Activity({ data, date, today, onDate, edit, add, openImport }: D
   const [filter, setFilter] = useState<typeof filters[number]>("All");
   const [query, setQuery] = useState("");
   const [count, setCount] = useState(30);
-  const stats = useMemo(() => metrics(data, date), [data, date]);
+  const monthDate = monthAsOf(date, today);
+  const stats = useMemo(() => metrics(data, monthDate), [data, monthDate]);
   const categories = stats.categories.filter(row => row.amount !== 0).sort((a, b) => b.amount - a.amount);
   const max = Math.max(1, ...categories.map(x => Math.abs(x.amount)));
   const items = useMemo(() => stats.entries.filter(x => {
-    const matches = filter === "All" || (filter === "Pending" ? !!x.pending : !x.pending && (
-      filter === "Expenses" ? kind(x) === "Purchase" : filter === "Refunds" ? kind(x) === "Refund" : kind(x) === "Income"
-    ));
+    const matches = filter === "All" || (filter === "Pending" ? !!x.pending : filter === "Excluded" ? !affectsBudget(x)
+      : !x.pending && (filter === "Expenses" ? kind(x) === "Purchase" : filter === "Income" ? isIncome(x) : kind(x) + "s" === filter));
     return matches && [x.note, x.date, x.category, x.account, money(Math.abs(x.amount)), kind(x)].join(" ").toLowerCase().includes(query.trim().toLowerCase());
   }).sort(byDate), [stats, filter, query]);
   const current = month(date) === month(today);
-  function move(diff: number) {
-    const next = moveMonth(date, diff);
-    onDate(month(next) === month(today) ? today : moveDay(moveMonth(next, 1), -1));
-    setCount(30);
-  }
   return <>
-    <View style={[s.panel, s.between, { padding: 4 }]}>
-      <IconButton label="Previous month" disabled={month(date) <= "1900-01"} onPress={() => move(-1)}><ChevronLeft size={20} color={c.accent} /></IconButton>
-      <Txt style={[s.label, { flexShrink: 1, textAlign: "center" }]}>{dateLabel(date, { month: "long", year: "numeric" })}</Txt>
-      <IconButton label="Next month" disabled={current} onPress={() => move(1)}><ChevronRight size={20} color={c.accent} /></IconButton>
-    </View>
-    {!current && <Action tone="soft" onPress={() => onDate(today)}>This month</Action>}
+    <MonthSelector date={date} today={today} onDate={next => { onDate(next); setCount(30); }} />
     <Month data={stats} date={date} hint="View spending by day" open={() => {
       Keyboard.dismiss();
       setCalendar(true);
     }} />
     {calendar && <Sheet close={() => setCalendar(false)}>
-      <SpendingCalendar transactions={data.transactions} date={date} today={today} />
+      <SpendingCalendar transactions={budgetTransactions(data)} date={date} today={today} />
     </Sheet>}
     <View style={s.fieldGroup}>
       <View style={[s.between, wrap]}>

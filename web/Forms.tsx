@@ -1,10 +1,11 @@
-import { useState, useRef, useEffect, type ReactNode } from "react";
-import { X, Trash2, Plus, ChevronLeft, ArrowRight } from "lucide-react-native";
-import { money, amountValue, expenseCategories, planTotals, isDate } from "../lib/budget";
+import { useState, useRef, useEffect, type CSSProperties, type ReactNode } from "react";
+import { X, Trash2, Plus, Check, ChevronLeft, ArrowRight } from "lucide-react-native";
+import { lightCategories, darkCategories } from "../components/categoryPalette";
+import { money, amountValue, expenseCategories, isDate, affectsBudget, defaultAffectsBudget, flows, isIncome } from "../lib/budget";
 import { reviewImport } from "../lib/importReview";
-import { id, kind, same, metrics, month, sum, norm, type Ledger } from "./ledger";
-import { Line, short, long, categories } from "./Dashboard";
-import type { BudgetConfig, Transaction, TransactionCategory } from "../types";
+import { id, kind, same, metrics, month, norm, changePlan, planAt, type Ledger } from "./ledger";
+import { BudgetLines, Line, short, long } from "./Dashboard";
+import type { BudgetConfig, Transaction, TransactionCategory, Flow } from "../types";
 
 export function Sheet({
   title,
@@ -105,7 +106,10 @@ export function Sheet({
 }
 export function Entry({
   sample,
-  data,
+  data: displayed,
+  personal,
+  startIncome,
+  payment,
   entry,
   date,
   today,
@@ -114,19 +118,30 @@ export function Entry({
 }: {
   sample: boolean;
   data: Ledger;
+  personal: Ledger;
+  startIncome?: boolean;
+  payment?: { id: string; name: string; remaining: number };
   entry?: Transaction;
   date: string;
   today: string;
   save: (x: Transaction) => void;
   remove: () => void;
 }) {
-  const [type, setType] = useState(entry ? kind(entry) : "Purchase");
-  const [amount, setAmount] = useState(entry ? String(Math.abs(entry.amount)) : "");
-  const [note, setNote] = useState(entry?.note || "");
+  const [type, setType] = useState<Flow>(entry ? kind(entry) : startIncome ? "Paycheck" : "Purchase");
+  const [amount, setAmount] = useState(entry ? String(Math.abs(entry.amount)) : payment ? String(payment.remaining) : "");
+  const [note, setNote] = useState(entry?.note || payment?.name || "");
+  const [billId, setBillId] = useState(entry?.billId || payment?.id || "");
+  const [out, setOut] = useState(!!entry && entry.amount < 0);
+  const [included, setIncluded] = useState(entry ? affectsBudget(entry) : defaultAffectsBudget(type));
+  const direction = type === "Loan" || type === "Transfer";
+  const optional = direction || type === "Refund" || type === "Reimbursement";
+  const income = type === "Paycheck" || type === "Other income";
+  const personalEntry = !entry && (income || startIncome);
+  const data = personalEntry ? personal : displayed;
   const [account, setAccount] = useState(entry?.account || "");
   const [day, setDay] = useState(entry?.date || date);
   const [category, setCategory] = useState<TransactionCategory>(
-    entry && entry.category !== "Income" ? entry.category : "Food",
+    payment ? "Bills" : entry && entry.category !== "Income" ? entry.category : "Food",
   );
   const [pending, setPending] = useState(!!entry?.pending);
   const [uid] = useState(() => entry?.id || id());
@@ -135,21 +150,27 @@ export function Entry({
   const tx: Transaction = {
     ...entry,
     id: uid,
-    amount: (value || 0) * (type === "Purchase" ? -1 : 1),
+    amount: (value || 0) * (type === "Purchase" || (direction && out) ? -1 : 1),
     note: note.trim(),
     date: day,
-    category: type === "Income" ? "Income" : category,
+    category: income ? "Income" : direction ? "Other" : category,
+    flow: type,
+    affectsBudget: optional ? included : true,
+    billId: type === "Purchase" && category === "Bills" && billId ? billId : undefined,
     account: account.trim(),
     pending,
   };
   const valid = !!value && isDate(day) && day <= today;
   const duplicate = !entry && valid && data.transactions.some((x) => same(x, tx));
   const next = { ...data, transactions: [tx, ...data.transactions.filter((t) => t.id !== uid)] };
-  const impact: { label: string; prev: number; value: number; over: boolean }[] = [];
+  const impact: { label: string; prev: number; value: number; monthly?: boolean }[] = [];
+  const impactAmount = (value: number, monthly?: boolean) =>
+    monthly ? money(Math.abs(value)) + (value < 0 ? " over" : " left") : money(value);
   function showImpact(forDay: string, period: "day" | "month") {
+    if (period === "month") forDay = month(forDay) === month(today) ? today : month(forDay) + "-" + metrics(data, forDay).days;
     const before = metrics(data, forDay),
       after = valid ? metrics(next, forDay) : before;
-    const planned = !!before.plan.income;
+    const planned = before.hasBudget || after.hasBudget;
     const field = period === "day" ? (planned ? "available" : "daySpent") : planned ? "monthLeft" : "monthSpent";
     const when =
       period === "month"
@@ -160,13 +181,19 @@ export function Entry({
           ? "today"
           : short(forDay);
     impact.push({
-      label: (planned ? "Left " : "Spent ") + when,
+      label: planned && period === "month" ? (when === "this month" ? "This month" : when)
+        : (planned ? "Available " : "Spent ") + when,
       prev: before[field],
       value: after[field],
-      over: planned && after[field] < 0,
+      monthly: planned && period === "month",
     });
   }
   if (isDate(day) && day <= today) {
+    if (isIncome(tx) || (entry && isIncome(entry))) {
+      const asOf = month(day) === month(today) ? today : month(day) + "-" + metrics(data, day).days;
+      impact.push({ label: "Income received", prev: metrics(data, asOf).received,
+        value: valid ? metrics(next, asOf).received : 0 });
+    }
     showImpact(day, "day");
     if (day !== today && (month(day) === month(today) || (entry && month(entry.date) === month(today))))
       showImpact(today, "day");
@@ -188,139 +215,162 @@ export function Entry({
         save(tx);
       }}
     >
-      <div className="segments wide">
-        {(["Purchase", "Refund", "Income"] as const).map((k) => (
-          <button
-            type="button"
-            key={k}
-            aria-pressed={type === k}
-            onClick={() => {
-              setType(k);
-              setConfirmed(false);
-            }}
-          >
-            {k}
-          </button>
-        ))}
-      </div>
-      <div className={"price " + (amount.length > 8 ? "large" : "")}>
-        <span>$</span>
-        <input
-          aria-label="Amount"
-          placeholder="0.00"
-          inputMode="decimal"
-          enterKeyHint="done"
-          autoComplete="off"
-          maxLength={14}
-          value={amount}
-          style={{
-            width:
-              (amount ? Math.max(0.85, amount.length * 0.63 + (amount.includes(".") ? -0.17 : 0.18)) : 2.32) +
-              "em",
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              e.currentTarget.blur();
-            }
-          }}
-          onChange={(e) => setAmount(e.target.value)}
-        />
-      </div>
-      {amount && !value && (
-        <small role="alert">Enter a positive dollar amount with up to two decimal places.</small>
-      )}
-      {!!impact.length && (
-        <div className="impact" aria-live="polite" aria-atomic="true">
-          {impact.map(({ label, prev, value, over }) => (
-            <div key={label}>
-              <small>{label}</small>
-              <span>
-                {money(prev)}{" "}
-                {valid && (
-                  <>
-                    <ArrowRight aria-hidden size={15} />
-                    <span className="sr"> to </span>
-                    <b className={over ? "red" : ""}>{money(value)}</b>
-                  </>
-                )}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-      {pending && <small>Pending entries are excluded until posted.</small>}
-      <input
-        aria-label="Description"
-        value={note}
-        placeholder={type === "Income" ? "Income source (optional)" : "Merchant or note (optional)"}
-        maxLength={100}
-        onChange={(e) => setNote(e.target.value)}
-      />
-      {type !== "Income" && (
-        <div className="chips">
-          {expenseCategories.map((k) => {
-            const Icon = categories[k];
-            return (
-              <button
-                type="button"
-                key={k}
-                aria-pressed={category === k}
-                onClick={() => {
-                  setConfirmed(false);
-                  setCategory(k);
-                }}
-              >
-                <Icon size={17} />
-                {k}
-              </button>
-            );
-          })}
-        </div>
-      )}
-      {type === "Income" ? (
-        <small>Extra income increases this month’s budget. Your usual pay is in Plan.</small>
-      ) : (
-        ["Bills", "Savings"].includes(category) && (
-          <small>
-            Use this only for amounts outside your plan. Recurring bills and savings are already reserved.
-          </small>
-        )
-      )}
-      <label className="row">
-        Date
-        <input
-          type="date"
-          min="1900-01-01"
-          required
-          value={day}
-          max={today}
-          onChange={(e) => setDay(e.target.value)}
-        />
-      </label>
-      <details open={pending || !!entry?.account}>
-        <summary>Account and status</summary>
-        <input
-          placeholder="Account (optional)"
-          aria-label="Account"
-          maxLength={60}
-          value={account}
-          onChange={(e) => setAccount(e.target.value)}
-        />
-        <label className="row">
-          Pending · excluded from totals
-          <input type="checkbox" checked={pending} onChange={(e) => setPending(e.target.checked)} />
+      <div className="entryFields">
+        <label className="row">Transaction type
+          <select className="flowSelect" aria-label="Transaction type" value={type} onChange={e => {
+            const flow = e.target.value as Flow;
+            setType(flow);
+            setIncluded(defaultAffectsBudget(flow));
+            if (flow !== "Purchase") setBillId("");
+          }}>
+            {flows.map(flow => <option key={flow}>{flow}</option>)}
+          </select>
         </label>
-      </details>
-      {duplicate && (
-        <small className="amber">A matching entry already exists. Save again only for a separate charge.</small>
-      )}
-      {sample && <small className="sampleNote">Sample budget · Changes won’t be saved</small>}
-      {entry && (
-        <button type="button" className="delete" onClick={remove}>
-          Delete entry
-        </button>
-      )}
+        {direction && <div className="segments wide">
+          <button type="button" aria-pressed={!out} onClick={() => setOut(false)}>Money in</button>
+          <button type="button" aria-pressed={out} onClick={() => setOut(true)}>Money out</button>
+        </div>}
+        {optional && <label className="row">Affects budget
+          <input type="checkbox" checked={included} onChange={e => setIncluded(e.target.checked)} />
+        </label>}
+        <div className={"price " + (amount.length > 8 ? "large" : "")}>
+          <span>$</span>
+          <input
+            aria-label="Amount"
+            placeholder="0.00"
+            inputMode="decimal"
+            enterKeyHint="done"
+            autoComplete="off"
+            maxLength={14}
+            value={amount}
+            style={{
+              width:
+                (amount ? Math.max(0.85, amount.length * 0.63 + (amount.includes(".") ? -0.17 : 0.18)) : 2.32) +
+                "em",
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                e.currentTarget.blur();
+              }
+            }}
+            onChange={(e) => setAmount(e.target.value)}
+          />
+        </div>
+        {amount && !value && (
+          <small role="alert">Enter a positive dollar amount with up to two decimal places.</small>
+        )}
+        {!!impact.length && (
+          <div className="impact" aria-live="polite" aria-atomic="true">
+            {impact.map(({ label, prev, value, monthly }) => (
+              <div key={label}>
+                <small>{label}</small>
+                <span>
+                  {impactAmount(prev, monthly)}{" "}
+                  {valid && (
+                    <>
+                      <ArrowRight aria-hidden size={15} />
+                      <span className="sr"> to </span>
+                      <b className={monthly && value < 0 ? "red" : ""}>{impactAmount(value, monthly)}</b>
+                    </>
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        {pending && <small>Pending entries are excluded until posted.</small>}
+        <input
+          aria-label="Description"
+          value={note}
+          placeholder={income ? "Income source (optional)" : "Merchant or note (optional)"}
+          maxLength={100}
+          onChange={(e) => setNote(e.target.value)}
+        />
+        {!income && !direction && (
+          <div className="categoryGrid" role="group" aria-label="Category">
+            {expenseCategories.map((k) => {
+              const { icon: Icon, bg, color } = lightCategories[k];
+              const dark = darkCategories[k];
+              return (
+                <button
+                  type="button"
+                  key={k}
+                  className="categoryTile"
+                  style={{
+                    "--tile-light": bg, "--ink-light": color,
+                    "--tile-dark": dark.bg, "--ink-dark": dark.color,
+                  } as CSSProperties}
+                  aria-pressed={category === k}
+                  onClick={() => {
+                    setConfirmed(false);
+                    setCategory(k);
+                    if (k !== "Bills") setBillId("");
+                  }}
+                >
+                  <span className="tileIcon" aria-hidden="true">
+                    <Icon size={22} />
+                    {category === k && <span className="tileCheck"><Check size={10} strokeWidth={3.4} /></span>}
+                  </span>
+                  {k}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {income && isDate(day) && <small>{planAt(data, day).incomeMode === "expected"
+          ? "This counts toward your expected income. Your spending budget stays fixed."
+          : planAt(data, day).monthlyIncome > 0
+            ? "This plan uses the higher of expected and received income."
+            : "Your spending budget updates when this income posts."}</small>}
+        {type === "Purchase" && category === "Bills" && isDate(day) && <>
+          <label className="row">Match recurring bill
+            <select className="flowSelect" aria-label="Match recurring bill" value={billId} onChange={e => setBillId(e.target.value)}>
+              <option value="">Unmatched payment</option>
+              {planAt(data, day).bills.map(b => <option key={b.id} value={b.id}>{b.name} · {money(b.amount)}</option>)}
+            </select>
+          </label>
+          <small>Match a reserved bill to count only the amount above its monthly total as spending.</small>
+        </>}
+        {type === "Purchase" && category === "Savings" && <small>Log only savings beyond your plan.</small>}
+        <label className="row">
+          Date
+          <input
+            type="date"
+            min="1900-01-01"
+            required
+            value={day}
+            max={today}
+            onChange={(e) => {
+              if (month(e.target.value) !== month(day)) setBillId("");
+              setDay(e.target.value);
+            }}
+          />
+        </label>
+        <details open={pending || !!entry?.account}>
+          <summary>Account and status</summary>
+          <input
+            placeholder="Account (optional)"
+            aria-label="Account"
+            maxLength={60}
+            value={account}
+            onChange={(e) => setAccount(e.target.value)}
+          />
+          <label className="row">
+            Pending · excluded from totals
+            <input type="checkbox" checked={pending} onChange={(e) => setPending(e.target.checked)} />
+          </label>
+        </details>
+        {duplicate && (
+          <small className="amber">A matching entry already exists. Save again only for a separate charge.</small>
+        )}
+        {sample && <small className="sampleNote">{personalEntry ? "This starts your own budget without sample data." : "Sample budget · Changes won’t be saved"}</small>}
+        {entry && (
+          <button type="button" className="delete" onClick={remove}>
+            Delete entry
+          </button>
+        )}
+      </div>
       <div className="entryCommit">
         <button className="primary" disabled={!valid}>
           {duplicate && confirmed ? "Save another copy" : entry ? "Save changes" : "Add " + type.toLowerCase()}
@@ -330,7 +380,9 @@ export function Entry({
   );
 }
 
+const modeFor = (income: number): NonNullable<BudgetConfig["incomeMode"]> => income > 0 ? "expected" : "received";
 const initial = (p: BudgetConfig | null) => ({
+  incomeMode: p?.incomeMode ?? modeFor(p?.monthlyIncome ?? 0),
   income: p?.monthlyIncome ? String(p.monthlyIncome) : "",
   savings: p ? String(p.savingsGoal.mode === "fixed" ? p.savingsGoal.amount : p.savingsGoal.percent) : "",
   mode: p?.savingsGoal.mode || "fixed",
@@ -340,12 +392,14 @@ const initial = (p: BudgetConfig | null) => ({
 export const draftKey = "expense_macros_draft_v3";
 export function PlanEditor({
   plan,
+  data,
   today,
   save,
   draft,
   update,
 }: {
   plan: BudgetConfig | null;
+  data: Ledger;
   today: string;
   save: (p: BudgetConfig) => void;
   draft: string;
@@ -354,7 +408,9 @@ export function PlanEditor({
   const [f, set] = useState<ReturnType<typeof initial>>(() => {
     try {
       const d = draft && JSON.parse(draft);
-      if (d && d.base === JSON.stringify(plan)) return d.form;
+      if (d && d.base === JSON.stringify(plan) && d.form) {
+        return { ...d.form, incomeMode: d.form.incomeMode ?? modeFor(amountValue(d.form.income) ?? 0) };
+      }
     } catch {}
     return initial(plan);
   });
@@ -365,20 +421,24 @@ export function PlanEditor({
     fail("");
     update(JSON.stringify({ base: JSON.stringify(plan), form }));
   }
-  const income = amountValue(f.income || "0"),
+  const expected = f.incomeMode === "expected";
+  const income = expected ? amountValue(f.income) : 0,
     savings = amountValue(f.savings || "0");
   const bills = f.bills.map((b) => ({ ...b, name: b.name.trim(), amount: amountValue(b.amount) ?? 0 }));
   const planNext: BudgetConfig = {
     ...plan,
     startDate: plan?.startDate || today,
+    incomeMode: f.incomeMode,
     monthlyIncome: income ?? 0,
     bills,
     rolloverUnspent: f.rollover,
     savingsGoal:
       f.mode === "fixed" ? { mode: f.mode, amount: savings ?? 0 } : { mode: f.mode, percent: savings ?? 0 },
   };
-  const totals = planTotals(planNext);
+  const preview = metrics(changePlan(data, planNext, today), today);
+  const totals = preview.plan;
   function submit() {
+    if (expected && !income) return fail("Enter expected income above $0 or choose Income received.");
     if (income === null || savings === null || (f.mode === "percent" && savings > 100))
       return fail(
         "Check income and savings. Use amounts with at most two decimals and a percentage from 0 to 100.",
@@ -422,9 +482,7 @@ export function PlanEditor({
     >
       <div className="formLead">
         <small>
-          {plan
-            ? "Changes apply from this month forward."
-            : "Set aside bills and savings. The rest becomes your daily allowance."}
+          Changes apply only to {long(today)}.
         </small>
         <button
           type="button"
@@ -439,15 +497,29 @@ export function PlanEditor({
           Discard draft
         </button>
       </div>
-      <label>
-        Monthly take-home ($, optional)
+      <strong>Base my budget on</strong>
+      <div className="segments wide" role="group" aria-label="Base my budget on">
+        {(["expected", "received"] as const).map(mode =>
+          <button key={mode} type="button" aria-pressed={f.incomeMode === mode}
+            onClick={() => change({ incomeMode: mode })}>
+            {mode === "expected" ? "Expected income" : "Income received"}
+          </button>
+        )}
+      </div>
+      {expected && <label>
+        Expected monthly income ($)
         <input
+          aria-label="Expected monthly income"
           inputMode="decimal"
           placeholder="0.00"
           value={f.income}
           onChange={(e) => change({ income: e.target.value })}
         />
-      </label>
+      </label>}
+      <small>{expected
+        ? "Your budget stays fixed. Paychecks count toward your expected income and never increase it."
+        : "Your budget updates as you add, edit or delete posted income this month."}</small>
+      <small>{money(preview.received)} received this month</small>
       <label>
         Savings goal
         <div className="row">
@@ -521,7 +593,7 @@ export function PlanEditor({
         </button>
       </details>
       <label className="row">
-        Adaptive allowance
+        Adjust the daily target
         <input type="checkbox" checked={f.rollover} onChange={(e) => change({ rollover: e.target.checked })} />
       </label>
       <small>
@@ -529,25 +601,21 @@ export function PlanEditor({
           ? "Spread money left after each day across the days still to come."
           : "Use the same target each day unless income changes."}
       </small>
-      {!!income && (
-        <Line text="Flexible per month" value={totals.flex} color={totals.flex < 0 ? "red" : "green"} />
-      )}
-      {!!income && totals.flex > 0 && (
+      {expected && !income ? <small>Enter your expected income to preview this month’s budget.</small>
+        : <BudgetLines stats={preview} />}
+      {preview.monthBudget > 0 && (
         <Line
           text="Base daily target"
-          value={totals.flex / new Date(+today.slice(0, 4), +today.slice(5, 7), 0).getDate()}
+          value={preview.monthBudget / preview.days}
         />
       )}
-      {!!income && totals.flex < 0 && (
+      {(!expected || !!income) && preview.monthBudget < 0 && (
         <small className="amber">Planned bills and savings exceed your income.</small>
       )}
       {error && (
         <div role="alert" className="amber">
           {error}
         </div>
-      )}
-      {!income && (
-        <small>You can track bills and purchases now. Your allowance will appear when you set income.</small>
       )}
       <button className="primary">Save monthly plan</button>
     </form>
@@ -634,7 +702,7 @@ export function Importer({
                 : "Only new entries will merge. Your saved plan stays unchanged."}
             </small>
           )}
-          <Line text="Change to balance" value={sum(rows.filter((t) => !t.isSystem && !t.pending))} />
+          <Line text="Change to budget" value={review.budgetChange} />
           {rows.map((x) => (
             <div className="row" key={x.id}>
               <span>

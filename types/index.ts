@@ -10,7 +10,12 @@ export type TransactionCategory =
   | "Other"
   | "Income";
 
+export type Flow = "Purchase" | "Paycheck" | "Other income" | "Refund" | "Reimbursement" | "Loan" | "Transfer";
+
 export type Transaction = {
+  flow?: Flow;
+  affectsBudget?: boolean;
+  billId?: string;
   id: string;
   date: string; // YYYY-MM-DD
   amount: number; // IN positive, OUT negative
@@ -33,6 +38,8 @@ export type SavingsGoal =
 
 export type BudgetConfig = {
   startDate: string; // YYYY-MM-DD
+  /** Missing on older plans, which used the higher of income received and the projection. */
+  incomeMode?: "expected" | "received";
   monthlyIncome: number;
   bills: Bill[];
   savingsGoal: SavingsGoal;
